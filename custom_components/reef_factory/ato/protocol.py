@@ -2,11 +2,13 @@
 
 Aufbau einer Nachricht: Seriennummer NUL topic NUL subtopic NUL joinid NUL Daten.
 Die Daten sind JSON, Mengen stehen in 0,0001 ml. Analyse: claude/reef-ato-protokoll.md.
-Schreibbefehle gibt es nicht. Nachrichten baut dieses Modul nur für den Notbetrieb ohne Cloud
-(`frame_*`): Anmeldung quittieren, Uhrzeit, Statusabfrage, wie sie auch die echte Cloud schickt.
+Nachrichten an das Gerät (`frame_*`) baut dieses Modul für den Notbetrieb ohne Cloud (Anmeldung
+quittieren, Uhrzeit, Statusabfrage) und für Befehle aus Home Assistant (`dpSet/...`, Aufbau wie
+bei der App, siehe Mitschnitt in claude/reef-ato-protokoll.md).
 """
 from __future__ import annotations
 
+import datetime
 import json
 import re
 
@@ -49,6 +51,41 @@ def frame_get_all(serial: str, joinid: str) -> bytes:
     return _frame(serial, "dpGet", "all", joinid, b"\x00")
 
 
+def frame_command(serial: str, topic: str, subtopic: str, joinid: str, payload: dict | None) -> bytes:
+    """Befehl wie ihn die Cloud schickt: JSON mit abschließendem NUL, ohne Daten nur ein NUL."""
+    body = b"" if payload is None else json.dumps(payload, separators=(",", ":")).encode()
+    return _frame(serial, topic, subtopic, joinid, body + b"\x00")
+
+
+# Betriebsarten (settings.mode): 1 = Automatik (mit Wartezeit), 2 = bis zum oberen Sensor füllen.
+# 0 = Aus und 3 sind bekannt, werden aber nicht geschaltet (Bedeutung von off.time und 3 offen).
+MODE_AUTO, MODE_UPPER = 1, 2
+DELAYS = (0, 10, 30, 60)  # Wartezeit der Automatik in Minuten, 0 = sofort
+MAX_MANUAL_ML = 50.0
+MIN_MANUAL_ML = 0.1
+
+
+def cmd_lighting(on: bool) -> dict:
+    return {"lighting": 1 if on else 0}
+
+
+def cmd_mode_auto(delay: int) -> dict:
+    if delay not in DELAYS:
+        raise ValueError(f"unknown delay {delay}")
+    return {"mode": MODE_AUTO, "auto": {"delay": delay}}
+
+
+def cmd_mode_upper() -> dict:
+    return {"mode": MODE_UPPER}
+
+
+def cmd_manual_dose(ml: float) -> dict:
+    """Manuell dosieren (wie die App); Mengen in 0,0001 ml."""
+    if not MIN_MANUAL_ML <= ml <= MAX_MANUAL_ML:
+        raise ValueError(f"amount {ml} ml out of range")
+    return {"command": 0, "refill": {"value": round(ml * UNITS_PER_ML), "days": 0, "delay": 0, "interval": 0}}
+
+
 def split_message(payload: bytes) -> tuple[str, str, str, bytes] | None:
     """(Seriennummer, topic, subtopic, Daten) oder None bei unbekanntem Aufbau."""
     parts = payload.split(b"\x00", 4)
@@ -72,6 +109,21 @@ def _ml(value) -> float | None:
     return round(value / UNITS_PER_ML, 2)
 
 
+def _date(value) -> datetime.date | None:
+    """`{"day":4,"month":12,"year":26}`; 0.0.0 heißt: nie kalibriert."""
+    if not isinstance(value, dict):
+        return None
+    try:
+        return datetime.date(2000 + int(value["year"]), int(value["month"]), int(value["day"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+# Wasserstand (waterLevel): -1 = unter dem unteren Sensor, 0 = ok, 1 = über dem oberen Sensor.
+# Die Zuordnung -1 / 1 ist noch nicht mit den Schwimmern geprüft.
+WATER_TEXT = {-1: "unter", 0: "ok", 1: "über"}
+
+
 def decode_report(blob: bytes) -> dict | None:
     """Werte aus `dpReport/all`; fehlende Felder fehlen auch im Ergebnis."""
     data = _json(blob)
@@ -90,6 +142,33 @@ def decode_report(blob: bytes) -> dict | None:
             out["remaining_ml"] = remaining
         if remaining is not None and capacity:
             out["fill_percent"] = round(min(max(remaining / capacity * 100, 0), 100), 2)
+    settings = data.get("settings")
+    if isinstance(settings, dict):
+        if isinstance(settings.get("mode"), int):
+            out["mode"] = settings["mode"]
+        auto = settings.get("auto")
+        if isinstance(auto, dict) and isinstance(auto.get("delay"), int):
+            out["delay"] = auto["delay"]
+        if isinstance(settings.get("maxRefillTime"), int):
+            out["max_refill"] = settings["maxRefillTime"]
+        if isinstance(settings.get("lighting"), int):
+            out["lighting"] = bool(settings["lighting"])
+    if isinstance(container, dict):
+        if isinstance(container.get("status"), int):
+            out["container_status"] = bool(container["status"])
+        if isinstance(container.get("reminderDays"), int):
+            out["container_reminder_days"] = container["reminderDays"]
+    calibration = data.get("calibration")
+    if isinstance(calibration, dict):
+        if isinstance(calibration.get("state"), int):
+            out["calib_state"] = calibration["state"]
+        if isinstance(calibration.get("calibCoeff"), int):
+            out["calib_coeff"] = calibration["calibCoeff"]
+        if isinstance(calibration.get("reminderDays"), int):
+            out["calib_reminder_days"] = calibration["reminderDays"]
+        if isinstance(calibration.get("daysToNextCalib"), int):
+            out["days_to_calib"] = calibration["daysToNextCalib"]
+        out["calib_date"] = _date(calibration.get("calibDate"))
     history = data.get("history")
     if isinstance(history, list):
         days = [

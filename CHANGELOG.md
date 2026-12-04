@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.9.0
+- Dosing Pump ATO jetzt steuerbar: Schalter „LED-Hintergrundbeleuchtung“, Auswahl „Betriebsart“ (Automatik / Bis oberer Sensor) und „Wartezeit Automatik“ (Sofort, 10, 30, 60 Minuten), Eingabe „Dosiermenge manuell“ plus Knopf „Manuell dosieren“. Befehle gehen nur, wenn die ATO verbunden ist; sie werden zwischen zwei Cloud-Nachrichten eingefügt, mit der Sitzungskennung der Cloud.
+- Neue Sensoren: „Wasserstand“ als Text (unter / ok / über, ersetzt „Wasserstandsmeldung“), „Tage bis Kalibrierung“, „Kalibrierdatum“, „Kalibrierfaktor“ und die Warnung „Kalibrierung fällig“.
+- Der Vermittler liest dazu mehr Felder aus dem Status (Betriebsart, Wartezeit, LED, Kalibrierung).
+
 ## 0.8.0
 - Lernmodus für die Dosing Pump ATO (nur im Debug-Log): Das Protokoll zeigt jetzt auch die Befehle der Cloud/App an die ATO (z. B. manuelles Dosieren, Kalibrieren, LED, Ausschalten) und den kompletten Status der ATO. Zugangs-, WLAN- und Anmeldedaten werden geschwärzt oder gar nicht ausgegeben. Ohne Debug-Log ändert sich nichts.
 

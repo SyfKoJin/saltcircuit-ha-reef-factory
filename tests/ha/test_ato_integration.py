@@ -23,6 +23,11 @@ SERIAL = "RFDA010000000000"
 REPORT = (b'{"waterLevel":0,"todayDosed":42268139,"container":{"status":1,"capacity":160000000,'
           b'"value":60998},"history":[{"d":"2026-12-01","v":42268139},{"d":"2026-11-30","v":31395438}]}\x00')
 DOSE = b'{"value": 123456}\x00'
+FULL_REPORT = (b'{"waterLevel":0,"todayDosed":14152351,"settings":{"mode":1,"auto":{"delay":0},"maxRefillTime":10,'
+               b'"lighting":0,"motorSpeed":300},"container":{"status":1,"capacity":16000000,"value":0,'
+               b'"reminderDays":1,"daysToReplace":0},"manual":{},"calibration":{"state":0,"calibCoeff":34867,'
+               b'"calibDate":{"day":4,"month":12,"year":26},"reminderDays":30,"daysToNextCalib":30},'
+               b'"history":[{"d":"2026-12-04","v":14152351}]}\x00')
 REQUEST = b"GET /hardware32 HTTP/1.1\r\nHost: api.reeffactory.com\r\n\r\n"
 RESPONSE = b"HTTP/1.1 101 Switching Protocols\r\n\r\n"
 
@@ -33,8 +38,13 @@ def ws(payload: bytes) -> bytes:
     return head + mask + bytes(c ^ mask[i & 3] for i, c in enumerate(payload))
 
 
-def message(topic: str, sub: str, data: bytes, serial: str = SERIAL) -> bytes:
-    return b"\x00".join((serial.encode(), topic.encode(), sub.encode(), b"", data))
+def message(topic: str, sub: str, data: bytes, serial: str = SERIAL, join: str = "") -> bytes:
+    return b"\x00".join((serial.encode(), topic.encode(), sub.encode(), join.encode(), data))
+
+
+def server_frame(payload: bytes) -> bytes:
+    return bytes([0x82, len(payload)]) + payload if len(payload) < 126 else (
+        bytes([0x82, 126]) + len(payload).to_bytes(2, "big") + payload)
 
 
 def free_port() -> int:
@@ -51,7 +61,7 @@ async def simulation(socket_enabled, tmp_path):
 
     async def cloud(reader, writer):
         await reader.readexactly(len(REQUEST))
-        writer.write(RESPONSE)
+        writer.write(RESPONSE + server_frame(message("daConnect", "join", SERIAL.encode() + b"\x00", join="J42")))
         await writer.drain()
         try:
             await reader.read()
@@ -125,7 +135,8 @@ async def test_setup_values_and_unload(hass, simulation):
     assert hass.states.get("sensor.aquarium_ato_restmenge_laut_zahler").state == "6.1"
     assert hass.states.get("sensor.aquarium_ato_fullstand_laut_zahler").state == "0.04"
     assert hass.states.get("sensor.aquarium_ato_letzte_nachfullmenge").state == "12.35"
-    assert hass.states.get("sensor.aquarium_ato_wasserstandsmeldung").state == "0"
+    water = hass.states.get("sensor.aquarium_ato_wasserstand")
+    assert water.state == "ok" and water.attributes["rohwert"] == 0
     for name in ("letzte_nachfullung", "letzte_meldung"):
         assert hass.states.get(f"sensor.aquarium_ato_{name}").state not in ("unknown", "unavailable")
     assert "SECRETTOKEN" not in repr([state.attributes for state in hass.states.async_all()])
@@ -308,3 +319,74 @@ async def test_refill_event_and_container_low(hass, simulation):
     writer.close()
     await settle(hass)
     assert hass.states.get(event_id).state == state.state  # Trennen löst nichts aus
+
+
+async def read_command(reader, subtopic: str):
+    """Liest Frames von der Cloud-Seite, bis der nächste Befehl `dpSet/<subtopic>` kommt; (join, JSON)."""
+    import json
+
+    while True:
+        first, second = await asyncio.wait_for(reader.readexactly(2), 5)
+        payload = await asyncio.wait_for(reader.readexactly(second & 0x7F), 5)
+        serial, topic, sub, join, data = payload.split(b"\x00", 4)
+        if (topic, sub) == (b"dpSet", subtopic.encode()):
+            assert serial.decode() == SERIAL
+            return join.decode(), json.loads(data.rstrip(b"\x00"))
+
+
+async def test_values_and_commands(hass, simulation):
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_TYPE: TYPE_ATO, CONF_SERIAL: SERIAL}, unique_id=SERIAL)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    reader, writer = await connect_device(simulation)
+    writer.write(ws(message("dpReport", "all", FULL_REPORT)))
+    await writer.drain()
+    await settle(hass)
+
+    state = hass.states.get
+    assert state("sensor.aquarium_ato_wasserstand").state == "ok"
+    assert state("sensor.aquarium_ato_tage_bis_kalibrierung").state == "30"
+    assert state("sensor.aquarium_ato_kalibrierdatum").state == "2026-12-04"
+    assert state("sensor.aquarium_ato_kalibrierfaktor").state == "34867"
+    assert state("binary_sensor.aquarium_ato_kalibrierung_fallig").state == "off"
+    assert state("switch.aquarium_ato_led_hintergrundbeleuchtung").state == "off"
+    assert state("select.aquarium_ato_betriebsart").state == "Automatik"
+    assert state("select.aquarium_ato_wartezeit_automatik").state == "Sofort"
+
+    async def call(domain, service, entity, **data):
+        await hass.services.async_call(domain, service, {"entity_id": entity, **data}, blocking=True)
+
+    await call("switch", "turn_on", "switch.aquarium_ato_led_hintergrundbeleuchtung")
+    assert await read_command(reader, "settings") == ("J42", {"lighting": 1})  # mit der Sitzungskennung der Cloud
+    await call("select", "select_option", "select.aquarium_ato_betriebsart", option="Bis oberer Sensor")
+    assert await read_command(reader, "settings") == ("J42", {"mode": 2})
+    await call("select", "select_option", "select.aquarium_ato_wartezeit_automatik", option="30 Minuten")
+    assert await read_command(reader, "settings") == ("J42", {"mode": 1, "auto": {"delay": 30}})
+    await call("select", "select_option", "select.aquarium_ato_betriebsart", option="Automatik")
+    assert await read_command(reader, "settings") == ("J42", {"mode": 1, "auto": {"delay": 0}})
+    await call("number", "set_value", "number.aquarium_ato_dosiermenge_manuell", value=2.5)
+    await call("button", "press", "button.aquarium_ato_manuell_dosieren")
+    assert await read_command(reader, "manual") == (
+        "J42", {"command": 0, "refill": {"value": 25000, "days": 0, "delay": 0, "interval": 0}})
+
+    # nie kalibriert: die App zeigt "Kalibrierung erforderlich"
+    writer.write(ws(message("dpReport", "all", FULL_REPORT.replace(
+        b'"calibDate":{"day":4,"month":12,"year":26}', b'"calibDate":{"day":0,"month":0,"year":0}'))))
+    await writer.drain()
+    await settle(hass)
+    assert state("binary_sensor.aquarium_ato_kalibrierung_fallig").state == "on"
+    assert state("sensor.aquarium_ato_kalibrierdatum").state == "unknown"
+    writer.close()
+
+
+async def test_commands_need_a_connected_device(hass, simulation):
+    from homeassistant.exceptions import HomeAssistantError
+
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_TYPE: TYPE_ATO, CONF_SERIAL: SERIAL}, unique_id=SERIAL)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("button.aquarium_ato_manuell_dosieren").state == "unavailable"
+    # Home Assistant überspringt nicht verfügbare Entitäten; direkt aufgerufen gibt es eine klare Fehlermeldung
+    with pytest.raises(HomeAssistantError, match="nicht erreichbar"):
+        await entry.runtime_data.async_command("settings", {"lighting": 1})

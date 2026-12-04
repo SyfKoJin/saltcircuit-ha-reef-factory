@@ -5,11 +5,12 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfVolume
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime, UnitOfVolume
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ..const import DOMAIN
+from . import protocol as pr
 
 SENSORS = (
     SensorEntityDescription(
@@ -54,7 +55,25 @@ SENSORS = (
     ),
     SensorEntityDescription(
         key="water_level",
-        name="Wasserstandsmeldung",
+        name="Wasserstand",
+        device_class=SensorDeviceClass.ENUM,
+        options=sorted(set(pr.WATER_TEXT.values())),
+    ),
+    SensorEntityDescription(
+        key="days_to_calib",
+        name="Tage bis Kalibrierung",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.DAYS,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    SensorEntityDescription(
+        key="calib_date",
+        name="Kalibrierdatum",
+        device_class=SensorDeviceClass.DATE,
+    ),
+    SensorEntityDescription(
+        key="calib_coeff",
+        name="Kalibrierfaktor",
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
 )
@@ -85,10 +104,16 @@ class AtoSensor(CoordinatorEntity, SensorEntity):
 
     @property
     def native_value(self):
-        return self.coordinator.data.get(self.entity_description.key)
+        value = self.coordinator.data.get(self.entity_description.key)
+        if self.entity_description.key == "water_level":
+            return pr.WATER_TEXT.get(value)  # unbekannte Zahlen: Wert "unbekannt", Zahl steht im Attribut
+        return value
 
     @property
     def extra_state_attributes(self):
-        if self.entity_description.key == "today_ml":
+        key = self.entity_description.key
+        if key == "today_ml":
             return {"verlauf_30_tage": self.coordinator.data.get("history")}
+        if key == "water_level":
+            return {"rohwert": self.coordinator.data.get("water_level")}
         return None

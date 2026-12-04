@@ -5,6 +5,8 @@ import logging
 import ssl
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -51,6 +53,22 @@ class AtoCoordinator(DataUpdateCoordinator[dict]):
         self.relay: AtoRelay | None = None
         self.dns: DnsHelper | None = None
         self._warned_serial = False
+        self.dose_ml = 10.0  # Menge für "Manuell dosieren" (Eingabefeld)
+        self._timers: list = []
+
+    async def async_command(self, subtopic: str, payload: dict) -> None:
+        """Befehl `dpSet/<subtopic>` an die ATO; danach wird der Status neu abgefragt."""
+        if (self.relay is None or not self.data.get("connected")
+                or not await self.relay.send(self.serial, "dpSet", subtopic, payload)):
+            raise HomeAssistantError(
+                "Die Dosing Pump ATO ist gerade nicht erreichbar. Befehle gehen erst, wenn sie verbunden ist "
+                "und die Cloud sich bei ihr angemeldet hat (nach einem Neustart bis zu 2 Minuten)."
+            )
+        self._timers.append(async_call_later(self.hass, 1.0, self._ask_status))
+
+    async def _ask_status(self, _now) -> None:
+        if self.relay is not None:
+            await self.relay.send(self.serial, "dpGet", "all", None)
 
     async def async_start(self) -> None:
         """Zertifikat bereitstellen und auf den Cloud-Ports lauschen (wirft OSError bei belegtem Port)."""
@@ -64,6 +82,9 @@ class AtoCoordinator(DataUpdateCoordinator[dict]):
         await start_dns(self.hass, self)
 
     def stop(self) -> None:
+        for cancel in self._timers:
+            cancel()
+        self._timers.clear()
         if self.dns is not None:
             self.dns.stop()
             self.dns = None

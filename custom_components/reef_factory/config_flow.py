@@ -1,5 +1,6 @@
 """Geräte hinzufügen: Reef Flare per Suche im Heimnetz, Dosing Pump ATO über die Seriennummer."""
 import asyncio
+import logging
 
 import voluptuous as vol
 
@@ -11,6 +12,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .ato import discovery as ato_discovery
 from .const import ATO_NAME, CONF_SERIAL, CONF_TYPE, DOMAIN, FLARE_NAME, TYPE_ATO, TYPE_FLARE
 from .flare import scan as flare_scan
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class ReefFactoryFlow(ConfigFlow, domain=DOMAIN):
@@ -43,6 +46,7 @@ class ReefFactoryFlow(ConfigFlow, domain=DOMAIN):
             host = user_input[CONF_HOST].strip()
             info = await flare_scan.probe(async_get_clientsession(self.hass), host)
             if info is None:
+                _LOGGER.debug("Unter %s antwortet keine Reef Flare", host)
                 errors["base"] = "cannot_connect"
             else:
                 self._name = user_input.get(CONF_NAME, "").strip() or FLARE_NAME

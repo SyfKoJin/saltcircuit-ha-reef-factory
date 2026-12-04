@@ -71,6 +71,122 @@ class DebugLogTest(unittest.TestCase):
         self.assertNotIn("SECRETPW", text)
 
 
+SERIAL = "RFDA010000000000"
+
+
+def frame_j(topic: str, sub: str, join: str, data: bytes) -> bytes:
+    return b"\x00".join((SERIAL.encode(), topic.encode(), sub.encode(), join.encode(), data))
+
+
+class SendTest(unittest.IsolatedAsyncioTestCase):
+    """Befehle aus Home Assistant an die ATO (simulierte Cloud und simuliertes Gerät)."""
+
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        cert, key = rl.ensure_certificate(self.tmp.name)
+        server_ctx = rl.server_context(cert, key)
+        self.client_ctx = ssl.create_default_context(cafile=cert)
+        self.script = None
+        self.release = asyncio.Event()
+
+        async def cloud(reader, writer):
+            try:
+                await reader.readexactly(len(REQUEST))
+                writer.write(RESPONSE)
+                await self.script(reader, writer)
+            except (ConnectionError, asyncio.IncompleteReadError):
+                pass
+            finally:
+                writer.close()
+
+        self.cloud = await asyncio.start_server(cloud, "127.0.0.1", 0, ssl=server_ctx)
+        self.port = free_port()
+        self.relay = rl.AtoRelay(
+            server_ctx, ssl.create_default_context(cafile=cert), lambda *m: None, lambda s: None,
+            upstream_ip="127.0.0.1", upstream_ports={444: self.cloud.sockets[0].getsockname()[1]})
+        await self.relay.start("127.0.0.1", {444: self.port})
+
+    async def asyncTearDown(self):
+        self.relay.stop()
+        self.cloud.close()
+        self.tmp.cleanup()
+
+    async def _device(self):
+        reader, writer = await asyncio.open_connection(
+            "127.0.0.1", self.port, ssl=self.client_ctx, server_hostname=rl.CLOUD_HOST)
+        writer.write(REQUEST)
+        await reader.readexactly(len(RESPONSE))
+        return reader, writer
+
+    @staticmethod
+    async def _frame(reader):
+        first, second = await asyncio.wait_for(reader.readexactly(2), 5)
+        return first & 0x0F, await asyncio.wait_for(reader.readexactly(second & 0x7F), 5)
+
+    async def _until_closed(self, reader, writer):
+        try:
+            await asyncio.wait_for(reader.read(), 10)
+        except asyncio.TimeoutError:
+            pass
+
+    async def test_command_uses_the_session_id_of_the_cloud(self):
+        async def script(reader, writer):
+            writer.write(ws(frame_j("daConnect", "join", "J42", SERIAL.encode() + b"\x00"), False, opcode=1))
+            await self._until_closed(reader, writer)
+
+        self.script = script
+        reader, writer = await self._device()
+        self.assertEqual((await self._frame(reader))[0], 1)  # Join der Cloud kommt unverändert an
+        writer.write(ws(REPORT, True))  # das Gerät meldet sich, damit die Seriennummer bekannt ist
+        await writer.drain()
+        await asyncio.sleep(0.2)
+        self.assertTrue(await self.relay.send(SERIAL, "dpSet", "settings", {"lighting": 1}))
+        opcode, payload = await self._frame(reader)
+        self.assertEqual(opcode, 1)  # gleiche Frame-Art wie die Cloud
+        self.assertEqual(payload, frame_j("dpSet", "settings", "J42", b'{"lighting":1}\x00'))
+        self.assertTrue(await self.relay.send(SERIAL, "dpGet", "all", None))
+        self.assertEqual((await self._frame(reader))[1], frame_j("dpGet", "all", "J42", b"\x00"))
+        writer.close()
+
+    async def test_no_command_without_session_id_or_for_unknown_device(self):
+        async def script(reader, writer):
+            await self._until_closed(reader, writer)  # die Cloud sagt nichts
+
+        self.script = script
+        reader, writer = await self._device()
+        writer.write(ws(REPORT, True))
+        await writer.drain()
+        await asyncio.sleep(0.2)
+        self.assertFalse(await self.relay.send(SERIAL, "dpSet", "settings", {"lighting": 1}))
+        self.assertFalse(await self.relay.send("RFDA999999999999", "dpSet", "settings", {"lighting": 1}))
+        writer.close()
+
+    async def test_command_waits_until_the_cloud_frame_is_complete(self):
+        join = ws(frame_j("daConnect", "join", "J42", SERIAL.encode() + b"\x00"), False)
+        half = ws(frame_j("dpGet", "all", "J42", b"\x00"), False)
+
+        async def script(reader, writer):
+            writer.write(join + half[:5])  # ein Frame ist erst halb angekommen
+            await writer.drain()
+            await self.release.wait()
+            writer.write(half[5:])
+            await self._until_closed(reader, writer)
+
+        self.script = script
+        reader, writer = await self._device()
+        writer.write(ws(REPORT, True))
+        await writer.drain()
+        await asyncio.sleep(0.2)
+        task = asyncio.create_task(self.relay.send(SERIAL, "dpSet", "settings", {"lighting": 0}))
+        await asyncio.sleep(0.3)
+        self.assertFalse(task.done())  # wartet, statt in den halben Frame zu schreiben
+        self.release.set()
+        self.assertTrue(await task)
+        await reader.readexactly(len(join) + len(half))
+        self.assertEqual((await self._frame(reader))[1], frame_j("dpSet", "settings", "J42", b'{"lighting":0}\x00'))
+        writer.close()
+
+
 class RelayTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()

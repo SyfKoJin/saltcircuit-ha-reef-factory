@@ -1,11 +1,11 @@
 # Reef Factory für Home Assistant (inoffiziell)
 
-Zeigt Geräte von Reef Factory in Home Assistant an. **Nur lesen**, es wird nichts am Gerät gesteuert oder verändert. Inoffiziell und nicht mit Reef Factory verbunden.
+Zeigt Geräte von Reef Factory in Home Assistant an. Die Lampe wird nur gelesen, die Dosing Pump ATO kann zusätzlich gesteuert werden (LED, Betriebsart, Wartezeit, manuell dosieren). Inoffiziell und nicht mit Reef Factory verbunden.
 
 | Gerät | Anbindung | Werte |
 |---|---|---|
 | Reef Flare (Lampe) | lokal per IP-Adresse | Gehäusetemperatur, Modus, Programm, Intensität, 7 Kanäle (berechnet) |
-| Dosing Pump ATO | Vermittler in Home Assistant | heute nachgefüllt (mL), Restmenge/Füllstand laut Zähler, letzte Nachfüllung, Verbindung |
+| Dosing Pump ATO | Vermittler in Home Assistant | Werte: heute nachgefüllt (mL), Restmenge/Füllstand laut Zähler, letzte Nachfüllung, Wasserstand (unter/ok/über), Kalibrierung (Datum, Tage, fällig), Verbindung. Steuern: LED, Betriebsart, Wartezeit, manuell dosieren |
 
 ## Installation (HACS / Marketplace)
 1. Einstellungen → Marketplace (bzw. HACS) → Menü → **Benutzerdefiniertes Repository / Add from link**.
@@ -25,7 +25,15 @@ Die ATO verbindet sich mit `api.reeffactory.com:444` (TLS ohne strenge Zertifika
 1. **Mini-DNS (eingebaut):** Die Integration startet einen kleinen DNS-Server auf Port 53, der nur `api.reeffactory.com` mit der Adresse von Home Assistant beantwortet und alles andere an den normalen DNS-Server weiterreicht. Stelle im Router (z. B. FRITZ!Box: Heimnetz → Netzwerk → Netzwerkeinstellungen / DHCP-Einstellungen, lokaler DNS-Server) den DNS-Server nur für die ATO auf die IP von Home Assistant.
 2. **Alternative:** Belegt schon ein DNS-Server Port 53 auf dem Home-Assistant-Rechner (z. B. das AdGuard-Add-on), startet der Mini-DNS nicht und Home Assistant zeigt eine Reparaturmeldung. Trage dann in diesem DNS-Server eine Umschreibung `api.reeffactory.com` → IP von Home Assistant ein (AdGuard: Filter → DNS-Umschreibungen).
 3. Integration hinzufügen und „Dosing Pump ATO“ wählen. Home Assistant wartet bis zu zwei Minuten, bis sich eine ATO meldet (nach dem Einschalten oder kurzem Stromtrennen), und zeigt ihre Seriennummer (beginnt mit `RFDA`) zur Bestätigung an. Meldet sich keine, kannst du erneut warten oder (nur dann) die Seriennummer selbst eintragen.
-4. Der Vermittler leitet alle Daten unverändert an die echte Cloud weiter (Adresse über öffentliches DNS 1.1.1.1), die App funktioniert weiter.
+4. Der Vermittler leitet alle Daten unverändert an die echte Cloud weiter (eigene Befehle werden nur zwischen zwei Cloud-Nachrichten eingefügt) (Adresse über öffentliches DNS 1.1.1.1), die App funktioniert weiter.
+
+**Steuern (ab 0.9.0):** Befehle schickt Home Assistant so an die ATO, wie es die Cloud für die App tut. Das geht nur, solange die ATO verbunden ist und die Cloud ihre Sitzungskennung geschickt hat (nach einem Neustart bis zu 2 Minuten). Danach wird der Status neu abgefragt.
+- Schalter „LED-Hintergrundbeleuchtung“.
+- Auswahl „Betriebsart“: Automatik oder Bis oberer Sensor. „Aus“ zeigt nur die App, es wird nicht geschaltet.
+- Auswahl „Wartezeit Automatik“: Sofort, 10, 30 oder 60 Minuten (schaltet wie in der App auf Automatik).
+- Eingabe „Dosiermenge manuell“ (0,1 bis 50 mL) und Knopf „Manuell dosieren“.
+- Die Kalibrierung selbst bleibt in der App (Messen der Menge nötig); in Home Assistant gibt es Sensoren „Kalibrierdatum“, „Tage bis Kalibrierung“, „Kalibrierfaktor“ und die Warnung „Kalibrierung fällig“.
+- Der Wasserstand erscheint als Text: -1 = unter, 0 = ok, 1 = über (-1 und 1 noch nicht mit den Schwimmern geprüft; der Rohwert steht im Attribut `rohwert`).
 
 **Notbetrieb ohne Cloud:** Ist die Reef-Factory-Cloud nicht erreichbar, nimmt Home Assistant die ATO selbst an, quittiert ihre Anmeldung und fragt den Status ab, wie es die Cloud tut. Alle 2 Minuten wird geprüft, ob die Cloud zurück ist; dann verbindet sich die ATO neu über die Cloud. Dieser Weg ist nur mit simulierten Geräten getestet.
 

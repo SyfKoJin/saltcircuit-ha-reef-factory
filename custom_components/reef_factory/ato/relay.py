@@ -2,7 +2,8 @@
 
 Das Gerät verbindet sich dank DNS-Umschreibung von api.reeffactory.com mit diesem Rechner.
 Der Vermittler leitet alle Bytes unverändert an die echte Cloud weiter und liest nur den
-Status des Geräts mit (`protocol.WANTED`). Er erzeugt, ändert oder verwirft keine Nachricht.
+Status des Geräts mit (`protocol.WANTED`). Er ändert oder verwirft keine Nachricht der Cloud oder
+des Geräts. Eigene Befehle aus Home Assistant (`send`) schiebt er nur zwischen zwei Cloud-Frames ein.
 Dieses Modul benötigt kein Home Assistant und ist einzeln testbar.
 """
 from __future__ import annotations
@@ -49,6 +50,13 @@ class _Conn:
         self.serial: str | None = None
         self.last = time.monotonic()
         self.refused = False
+        self.join: str | None = None  # Sitzungskennung, die die Cloud in ihren Befehlen verwendet
+        self.opcode = 2  # Frame-Art der Cloud (Text oder Binär), wird übernommen
+        self.cloud_tap: _Tap | None = None
+
+    def at_boundary(self) -> bool:
+        """Ein eigener Befehl darf nur zwischen zwei Cloud-Frames eingeschoben werden."""
+        return self.cloud_tap is None or self.cloud_tap.at_boundary()
 
     def see(self, serial: str) -> bool:
         """Meldet die Seriennummer aus einer Nachricht; False, wenn sie einem anderen Gerät gehört."""
@@ -62,9 +70,10 @@ class _Tap:
     """Liest eine Richtung einer WebSocket-Verbindung mit."""
 
     def __init__(self, direction: str, shared: dict, on_message: MessageCallback | None,
-                 on_serial: Callable[[str], None] | None = None) -> None:
+                 on_serial: Callable[[str], None] | None = None, on_frame: Callable | None = None) -> None:
         self.direction, self.shared, self.on_message = direction, shared, on_message
-        self.on_serial = on_serial
+        self.on_serial, self.on_frame = on_serial, on_frame
+        self.data_opcode = 2
         self.buf = bytearray()
         self.message = bytearray()
         self.compressed = False
@@ -79,7 +88,7 @@ class _Tap:
             self.buf += data
             if not self.http_done and not self._http():
                 return
-            if self.on_message is None and not _LOGGER.isEnabledFor(logging.DEBUG):
+            if self.on_message is None and self.on_frame is None and not _LOGGER.isEnabledFor(logging.DEBUG):
                 self.buf.clear()  # ohne Debug-Log ist nur der Kopf der Cloud-Antwort interessant
                 return
             while self._frame():
@@ -89,6 +98,10 @@ class _Tap:
         except Exception as err:  # Mitlesen darf die Verbindung nie stören
             self.broken = True
             _LOGGER.debug("Mitlesen (%s) beendet: %s", self.direction, type(err).__name__)
+
+    def at_boundary(self) -> bool:
+        """Kein halber Frame und keine halbe Nachricht im Puffer."""
+        return not self.broken and not self.buf and not self.message
 
     def _http(self) -> bool:
         end = self.buf.find(b"\r\n\r\n")
@@ -132,6 +145,7 @@ class _Tap:
         if opcode:
             self.message = bytearray()
             self.compressed = bool(rsv1)
+            self.data_opcode = opcode
         self.message += payload
         if fin:
             data = bytes(self.message)
@@ -148,6 +162,11 @@ class _Tap:
             # Debug-Log: Meldungstyp und Inhalt (Zugangs- und WLAN-Daten werden geschwärzt)
             _LOGGER.debug("ATO-Meldung %s %s: %s/%s %s", self.direction, message[0], message[1], message[2],
                           pr.describe(message[1], message[2], message[3]))
+        if message is not None and self.on_frame is not None:
+            try:
+                self.on_frame(*message[:3], data.split(b"\x00", 4)[3].decode("latin1"), self.data_opcode)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Auswertung der Cloud-Meldung fehlgeschlagen")
         if self.on_message is None:
             return
         if message is not None and self.on_serial is not None:
@@ -323,6 +342,26 @@ class AtoRelay:
 
         self.servers.append(await loop.create_server(factory, host, local))
 
+    async def send(self, serial: str, topic: str, subtopic: str, payload: dict | None) -> bool:
+        """Schickt einen Befehl an das Gerät, als käme er von der Cloud. False, wenn das nicht möglich ist."""
+        conn = self._live.get(serial)
+        if conn is None or conn.refused or conn.join is None or conn.writer.is_closing():
+            return False
+        frame = _ws_frame(conn.opcode, pr.frame_command(serial, topic, subtopic, conn.join, payload))
+        for _ in range(20):  # höchstens 1 s auf das Ende eines laufenden Cloud-Frames warten
+            if conn.at_boundary():
+                break
+            await asyncio.sleep(0.05)
+        else:
+            _LOGGER.warning("Befehl %s/%s nicht gesendet: Datenstrom zur ATO ist nicht frei", topic, subtopic)
+            return False
+        if self._live.get(serial) is not conn or conn.writer.is_closing():
+            return False
+        conn.writer.write(frame)
+        await conn.writer.drain()
+        _LOGGER.debug("ATO-Befehl an %s: %s/%s %s", serial, topic, subtopic, payload)
+        return True
+
     def stop(self) -> None:
         for server in self.servers:
             server.close()
@@ -413,10 +452,20 @@ class AtoRelay:
                 announced = True
                 self._state(True)
             shared: dict = {}
+            def cloud_frame(_serial, topic, _subtopic, joinid, opcode) -> None:
+                if topic in ("daConnect", "dpGet", "dpSet") and joinid and joinid != conn.join:
+                    if conn.join is None:
+                        _LOGGER.info("Sitzungskennung der Cloud für %s erhalten (%s Zeichen)", conn.peer, len(joinid))
+                    conn.join = joinid
+                if opcode in (1, 2):
+                    conn.opcode = opcode
+
             taps = (
                 _Tap("device", shared, lambda *m: None if conn.refused else self.on_message(*m), conn.see),
-                _Tap("cloud", shared, None),
+                _Tap("cloud", shared, None, on_frame=cloud_frame),
             ) if decode else (None, None)
+            if decode:
+                conn.cloud_tap = taps[1]
             if decode and self.on_serial is not None:
                 inner_see = conn.see
 
@@ -439,10 +488,10 @@ class AtoRelay:
                         return
                     if conn is not None and tap is taps[0]:
                         conn.last = time.monotonic()
+                    if tap:
+                        tap.feed(data)  # vor dem Weiterreichen: so sieht `send` immer den Stand des Datenstroms
                     target.write(data)
                     await target.drain()
-                    if tap:
-                        tap.feed(data)
 
             tasks = [asyncio.create_task(pipe(reader, up, taps[0], IDLE_SECONDS if decode else None)),
                      asyncio.create_task(pipe(up_reader, writer, taps[1]))]
@@ -516,7 +565,7 @@ class AtoRelay:
                     writer.write(_ws_frame(2, pr.frame_login_ok(serial)))
                     writer.write(_ws_frame(2, pr.frame_time(serial, datetime.datetime.now())))
                     if poll is None:
-                        poll = asyncio.create_task(self._poll(writer, serial))
+                        poll = asyncio.create_task(self._poll(writer, serial, conn))
                 elif parsed[1:3] in WANTED:
                     try:
                         self.on_message(*parsed)
@@ -528,8 +577,8 @@ class AtoRelay:
             if poll is not None:
                 poll.cancel()
 
-    async def _poll(self, writer, serial: str) -> None:
-        joinid = str(int(time.time() * 1000))
+    async def _poll(self, writer, serial: str, conn: _Conn) -> None:
+        joinid = conn.join = str(int(time.time() * 1000))
         await asyncio.sleep(1.0)
         while True:
             writer.write(_ws_frame(2, pr.frame_join(serial, joinid)))

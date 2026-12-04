@@ -26,9 +26,19 @@ CONTAINER_LOW = BinarySensorEntityDescription(
 )
 LOW_PERCENT = 10
 
+CALIBRATION_DUE = BinarySensorEntityDescription(
+    key="calibration_due",
+    name="Kalibrierung fällig",
+    device_class=BinarySensorDeviceClass.PROBLEM,
+)
+
 
 def async_setup_entities(coordinator, async_add_entities):
-    async_add_entities([AtoConnection(coordinator, CONNECTION), AtoContainerLow(coordinator, CONTAINER_LOW)])
+    async_add_entities([
+        AtoConnection(coordinator, CONNECTION),
+        AtoContainerLow(coordinator, CONTAINER_LOW),
+        AtoCalibrationDue(coordinator, CALIBRATION_DUE),
+    ])
 
 
 class AtoConnection(CoordinatorEntity, BinarySensorEntity):
@@ -59,3 +69,16 @@ class AtoContainerLow(AtoConnection):
     @property
     def is_on(self) -> bool:
         return self.coordinator.data["fill_percent"] < LOW_PERCENT
+
+
+class AtoCalibrationDue(AtoConnection):
+    """Die App zeigt "Kalibrierung erforderlich": nie kalibriert oder die Erinnerungsfrist ist abgelaufen."""
+
+    @property
+    def available(self) -> bool:
+        return "days_to_calib" in self.coordinator.data
+
+    @property
+    def is_on(self) -> bool:
+        data = self.coordinator.data
+        return data.get("calib_date") is None or data["days_to_calib"] <= 0

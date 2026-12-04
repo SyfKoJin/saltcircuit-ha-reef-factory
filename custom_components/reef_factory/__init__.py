@@ -1,4 +1,4 @@
-"""Reef Factory (inoffiziell, nur lesen): Reef Flare und Dosing Pump ATO."""
+"""Reef Factory (inoffiziell): Reef Flare (nur lesen) und Dosing Pump ATO (lesen und steuern)."""
 import logging
 from datetime import timedelta
 
@@ -23,7 +23,8 @@ DISCOVERY_INTERVAL = timedelta(hours=1)
 
 PLATFORMS = {
     TYPE_FLARE: [Platform.SENSOR],
-    TYPE_ATO: [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT],
+    TYPE_ATO: [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT, Platform.SWITCH, Platform.SELECT,
+               Platform.NUMBER, Platform.BUTTON],
 }
 
 
