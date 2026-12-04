@@ -53,16 +53,36 @@ def build_answer(packet: bytes, end: int, qtype: int, address: str) -> bytes:
     return header + packet[12:end] + answer
 
 
-def system_resolvers(own_address: str) -> list[tuple[str, int]]:
-    """Die DNS-Server des Hosts (ohne uns selbst), zuletzt ein öffentlicher als Ersatz."""
-    found: list[tuple[str, int]] = []
+def default_gateway(route_table: str | None = None) -> str | None:
+    """Adresse des Routers (Standard-Gateway), meist der eigentliche DNS-Server im Heimnetz."""
     try:
-        with open("/etc/resolv.conf", encoding="utf-8") as handle:
-            for line in handle:
-                parts = line.split()
-                if len(parts) >= 2 and parts[0] == "nameserver" and ":" not in parts[1]:
-                    if parts[1] not in (own_address, "127.0.0.1", "127.0.0.11") and (parts[1], 53) not in found:
-                        found.append((parts[1], 53))
+        text = route_table if route_table is not None else open("/proc/net/route", encoding="ascii").read()
+    except OSError:
+        return None
+    for line in text.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) >= 3 and fields[1] == "00000000" and int(fields[3], 16) & 2:
+            return socket.inet_ntoa(struct.pack("<L", int(fields[2], 16)))
+    return None
+
+
+def system_resolvers(own_address: str, route_table: str | None = None, resolv_conf: str | None = None) -> list[tuple[str, int]]:
+    """Wohin Fragen gehen: zuerst der Router, dann die DNS-Server des Hosts (ohne uns selbst und ohne das
+    interne Netz von Home Assistant, das wieder zu uns führen könnte), zuletzt ein öffentlicher als Ersatz."""
+    found: list[tuple[str, int]] = []
+
+    def add(address: str | None) -> None:
+        if address and ":" not in address and address != own_address \
+                and not address.startswith(("127.", "172.30.")) and (address, 53) not in found:
+            found.append((address, 53))
+
+    add(default_gateway(route_table))
+    try:
+        text = resolv_conf if resolv_conf is not None else open("/etc/resolv.conf", encoding="utf-8").read()
+        for line in text.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] == "nameserver":
+                add(parts[1])
     except OSError:
         pass
     return found + [FALLBACK_UPSTREAM]

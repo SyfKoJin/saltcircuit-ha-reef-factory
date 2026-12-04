@@ -74,6 +74,14 @@ class DnsTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(dns.parse_question(b"\x00" * 5))
         self.assertIsNone(dns.parse_question(b"\x00" * 12 + b"\xc0\x0c\x00\x01\x00\x01\x00"))
 
+    def test_upstream_prefers_router_and_avoids_loops(self):
+        route = ("Iface\tDestination\tGateway\tFlags\n"
+                 "eth0\t00000000\t010AA8C0\t0003\neth0\t000AA8C0\t00000000\t0001\n")
+        self.assertEqual(dns.default_gateway(route), "192.168.10.1")
+        resolv = "nameserver 172.30.32.3\nnameserver 192.168.10.10\nnameserver 192.168.10.1\nnameserver 9.9.9.9\n"
+        self.assertEqual(dns.system_resolvers("192.168.10.10", route, resolv),
+                         [("192.168.10.1", 53), ("9.9.9.9", 53), ("1.1.1.1", 53)])
+
     async def test_busy_port_raises(self):
         with self.assertRaises(OSError):
             await dns.DnsHelper("192.168.10.10", upstream=[]).start("127.0.0.1", self.port)

@@ -1,5 +1,8 @@
 # Änderungen
 
+## 0.6.1
+- Mini-DNS: Fragen werden zuerst an den Router weitergereicht (Standard-Gateway), danach an die DNS-Server des Hosts; das interne Netz von Home Assistant und die eigene Adresse werden ausgelassen, damit keine Schleife entsteht, wenn der Router Home Assistant als DNS-Server verteilt.
+
 ## 0.6.0
 - Dosing Pump ATO: Eingebauter Mini-DNS-Server (Port 53), der nur `api.reeffactory.com` auf Home Assistant umleitet und alles andere weiterreicht. Ist Port 53 belegt (z. B. AdGuard-Add-on), gibt es eine Reparaturmeldung mit der Anleitung für die DNS-Umschreibung.
 - Während der ATO-Suche läuft der Mini-DNS ebenfalls.
