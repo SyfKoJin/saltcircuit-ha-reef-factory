@@ -31,6 +31,7 @@ Die ATO verbindet sich mit `api.reeffactory.com:444` (TLS ohne strenge Zertifika
 - Schalter „LED-Hintergrundbeleuchtung“.
 - Auswahl „Betriebsart“: Automatik oder Bis oberer Sensor. „Aus“ zeigt nur die App, es wird nicht geschaltet.
 - Auswahl „Wartezeit Automatik“: Sofort, 10, 30 oder 60 Minuten (schaltet wie in der App auf Automatik).
+- Auswahl „Kalibrier-Erinnerung“: 1 Woche, 2 Wochen, 1 Monat oder 3 Monate; Sensor „Kalibrierstatus“ zeigt, ob gerade ein Genauigkeitstest läuft.
 - Eingabe „Dosiermenge manuell“ (0,1 bis 50 mL) und Knopf „Manuell dosieren“.
 - Die Kalibrierung selbst bleibt in der App (Messen der Menge nötig); in Home Assistant gibt es Sensoren „Kalibrierdatum“, „Tage bis Kalibrierung“, „Kalibrierfaktor“ und die Warnung „Kalibrierung fällig“.
 - Der Wasserstand erscheint als Text: -1 = unter, 0 = ok, 1 = über (-1 und 1 noch nicht mit den Schwimmern geprüft; der Rohwert steht im Attribut `rohwert`).

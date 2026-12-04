@@ -26,7 +26,7 @@ ISSUE_DNS = "dns_port_busy"
 async def start_dns(hass: HomeAssistant, owner, report: bool = True) -> None:
     """Mini-DNS starten, damit die ATO den Vermittler findet; ist Port 53 belegt, gibt es eine Reparaturmeldung."""
     address = await network.async_get_source_ip(hass)
-    helper = DnsHelper(address)
+    helper = await hass.async_add_executor_job(DnsHelper, address)  # liest /etc/resolv.conf
     try:
         await helper.start()
     except OSError as err:

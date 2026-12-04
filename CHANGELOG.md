@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.9.1
+- Fehler behoben: Schickt die ATO nur einen Teil des Status (z. B. nach dem Genauigkeitstest), blieb das Kalibrierdatum nicht erhalten und „Kalibrierung fällig“ sprang fälschlich an.
+- Neu: Auswahl „Kalibrier-Erinnerung“ (1 Woche, 2 Wochen, 1 Monat, 3 Monate) und Sensor „Kalibrierstatus“ (bereit, Genauigkeitstest läuft / abgeschlossen).
+- Der Mini-DNS liest `/etc/resolv.conf` nicht mehr im Event-Loop (Warnung von Home Assistant).
+
 ## 0.9.0
 - Dosing Pump ATO jetzt steuerbar: Schalter „LED-Hintergrundbeleuchtung“, Auswahl „Betriebsart“ (Automatik / Bis oberer Sensor) und „Wartezeit Automatik“ (Sofort, 10, 30, 60 Minuten), Eingabe „Dosiermenge manuell“ plus Knopf „Manuell dosieren“. Befehle gehen nur, wenn die ATO verbunden ist; sie werden zwischen zwei Cloud-Nachrichten eingefügt, mit der Sitzungskennung der Cloud.
 - Neue Sensoren: „Wasserstand“ als Text (unter / ok / über, ersetzt „Wasserstandsmeldung“), „Tage bis Kalibrierung“, „Kalibrierdatum“, „Kalibrierfaktor“ und die Warnung „Kalibrierung fällig“.

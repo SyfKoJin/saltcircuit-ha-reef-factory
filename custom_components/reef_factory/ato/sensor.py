@@ -72,6 +72,11 @@ SENSORS = (
         device_class=SensorDeviceClass.DATE,
     ),
     SensorEntityDescription(
+        key="calib_state",
+        name="Kalibrierstatus",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    SensorEntityDescription(
         key="calib_coeff",
         name="Kalibrierfaktor",
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -107,6 +112,8 @@ class AtoSensor(CoordinatorEntity, SensorEntity):
         value = self.coordinator.data.get(self.entity_description.key)
         if self.entity_description.key == "water_level":
             return pr.WATER_TEXT.get(value)  # unbekannte Zahlen: Wert "unbekannt", Zahl steht im Attribut
+        if self.entity_description.key == "calib_state" and value is not None:
+            return pr.CALIB_STATE_TEXT.get(value, f"Zustand {value}")
         return value
 
     @property
@@ -114,6 +121,6 @@ class AtoSensor(CoordinatorEntity, SensorEntity):
         key = self.entity_description.key
         if key == "today_ml":
             return {"verlauf_30_tage": self.coordinator.data.get("history")}
-        if key == "water_level":
-            return {"rohwert": self.coordinator.data.get("water_level")}
+        if key in ("water_level", "calib_state"):
+            return {"rohwert": self.coordinator.data.get(key)}
         return None

@@ -61,6 +61,10 @@ def frame_command(serial: str, topic: str, subtopic: str, joinid: str, payload: 
 # 0 = Aus und 3 sind bekannt, werden aber nicht geschaltet (Bedeutung von off.time und 3 offen).
 MODE_AUTO, MODE_UPPER = 1, 2
 DELAYS = (0, 10, 30, 60)  # Wartezeit der Automatik in Minuten, 0 = sofort
+# Erinnerung an die Kalibrierung (Tage); Auswahl der App: 1 Woche, 2 Wochen, 1 Monat, 3 Monate
+CALIB_REMINDER_DAYS = (7, 14, 30, 90)
+# calibration.state: 0 = bereit, 5 = Genauigkeitstest läuft, 6 = Test fertig (App wartet auf den Messwert)
+CALIB_STATE_TEXT = {0: "bereit", 5: "Genauigkeitstest läuft", 6: "Genauigkeitstest abgeschlossen"}
 MAX_MANUAL_ML = 50.0
 MIN_MANUAL_ML = 0.1
 
@@ -77,6 +81,12 @@ def cmd_mode_auto(delay: int) -> dict:
 
 def cmd_mode_upper() -> dict:
     return {"mode": MODE_UPPER}
+
+
+def cmd_calib_reminder(days: int) -> dict:
+    if days not in CALIB_REMINDER_DAYS:
+        raise ValueError(f"unknown reminder {days}")
+    return {"reminderDays": days}
 
 
 def cmd_manual_dose(ml: float) -> dict:
@@ -168,7 +178,8 @@ def decode_report(blob: bytes) -> dict | None:
             out["calib_reminder_days"] = calibration["reminderDays"]
         if isinstance(calibration.get("daysToNextCalib"), int):
             out["days_to_calib"] = calibration["daysToNextCalib"]
-        out["calib_date"] = _date(calibration.get("calibDate"))
+        if "calibDate" in calibration:  # Teilmeldungen wie {"calibration":{"state":6}} lassen das Datum unberührt
+            out["calib_date"] = _date(calibration["calibDate"])
     history = data.get("history")
     if isinstance(history, list):
         days = [

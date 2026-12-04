@@ -364,10 +364,21 @@ async def test_values_and_commands(hass, simulation):
     assert await read_command(reader, "settings") == ("J42", {"mode": 1, "auto": {"delay": 30}})
     await call("select", "select_option", "select.aquarium_ato_betriebsart", option="Automatik")
     assert await read_command(reader, "settings") == ("J42", {"mode": 1, "auto": {"delay": 0}})
+    assert state("select.aquarium_ato_kalibrier_erinnerung").state == "1 Monat"
+    await call("select", "select_option", "select.aquarium_ato_kalibrier_erinnerung", option="3 Monate")
+    assert await read_command(reader, "calibration") == ("J42", {"reminderDays": 90})
     await call("number", "set_value", "number.aquarium_ato_dosiermenge_manuell", value=2.5)
     await call("button", "press", "button.aquarium_ato_manuell_dosieren")
     assert await read_command(reader, "manual") == (
         "J42", {"command": 0, "refill": {"value": 25000, "days": 0, "delay": 0, "interval": 0}})
+
+    # Teilmeldung der ATO (Genauigkeitstest fertig): Datum und Warnung bleiben unverändert
+    writer.write(ws(message("dpReport", "all", b'{"calibration":{"state":6}}\x00')))
+    await writer.drain()
+    await settle(hass)
+    assert state("sensor.aquarium_ato_kalibrierstatus").state == "Genauigkeitstest abgeschlossen"
+    assert state("sensor.aquarium_ato_kalibrierdatum").state == "2026-12-04"
+    assert state("binary_sensor.aquarium_ato_kalibrierung_fallig").state == "off"
 
     # nie kalibriert: die App zeigt "Kalibrierung erforderlich"
     writer.write(ws(message("dpReport", "all", FULL_REPORT.replace(

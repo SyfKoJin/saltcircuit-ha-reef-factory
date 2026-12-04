@@ -8,12 +8,14 @@ AUTO = "Automatik"
 UPPER = "Bis oberer Sensor"
 MODES = {pr.MODE_AUTO: AUTO, pr.MODE_UPPER: UPPER}
 DELAYS = {0: "Sofort", 10: "10 Minuten", 30: "30 Minuten", 60: "60 Minuten"}
+REMINDERS = {7: "1 Woche", 14: "2 Wochen", 30: "1 Monat", 90: "3 Monate"}
 
 
 def async_setup_entities(coordinator, async_add_entities):
     async_add_entities([
         AtoMode(coordinator, "mode", "Betriebsart"),
         AtoDelay(coordinator, "delay", "Wartezeit Automatik"),
+        AtoCalibReminder(coordinator, "calib_reminder_days", "Kalibrier-Erinnerung"),
     ])
 
 
@@ -52,3 +54,17 @@ class AtoDelay(AtoControl, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         delay = next(minutes for minutes, text in DELAYS.items() if text == option)
         await self.coordinator.async_command("settings", pr.cmd_mode_auto(delay))
+
+
+class AtoCalibReminder(AtoControl, SelectEntity):
+    """Nach wie vielen Tagen die App an die nächste Kalibrierung erinnert (wie in der App)."""
+
+    _attr_options = list(REMINDERS.values())
+
+    @property
+    def current_option(self) -> str | None:
+        return REMINDERS.get(self.coordinator.data.get("calib_reminder_days"))
+
+    async def async_select_option(self, option: str) -> None:
+        days = next(days for days, text in REMINDERS.items() if text == option)
+        await self.coordinator.async_command("calibration", pr.cmd_calib_reminder(days))

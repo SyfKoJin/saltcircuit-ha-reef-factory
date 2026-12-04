@@ -60,6 +60,16 @@ class ProtocolTest(unittest.TestCase):
         self.assertIsNone(pr.decode_dose(b'{"value": true}'))
         self.assertIsNone(pr.decode_dose(b"x"))
 
+    def test_partial_report_keeps_other_values(self):
+        # die ATO schickt nach Änderungen auch nur Teile des Status
+        values = pr.decode_report(b'{"calibration":{"state":6}}\x00')
+        self.assertEqual(values, {"calib_state": 6})
+        self.assertNotIn("calib_date", values)
+        self.assertIsNone(pr.decode_report(b'{"calibration":{"calibDate":{"day":0,"month":0,"year":0}}}')["calib_date"])
+        self.assertEqual(pr.cmd_calib_reminder(90), {"reminderDays": 90})
+        with self.assertRaises(ValueError):
+            pr.cmd_calib_reminder(5)
+
     def test_split_and_wanted(self):
         serial, topic, sub, blob = pr.split_message(message("dpLog", "dose", b'{"value":1}'))
         self.assertEqual((serial, topic, sub, blob), ("RFDA000000000001", "dpLog", "dose", b'{"value":1}'))
