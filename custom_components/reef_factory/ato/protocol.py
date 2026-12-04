@@ -2,7 +2,8 @@
 
 Aufbau einer Nachricht: Seriennummer NUL topic NUL subtopic NUL joinid NUL Daten.
 Die Daten sind JSON, Mengen stehen in 0,0001 ml. Analyse: claude/reef-ato-protokoll.md.
-Dieses Modul enthält keine Schreibbefehle und baut keine Nachrichten.
+Schreibbefehle gibt es nicht. Nachrichten baut dieses Modul nur für den Notbetrieb ohne Cloud
+(`frame_*`): Anmeldung quittieren, Uhrzeit, Statusabfrage, wie sie auch die echte Cloud schickt.
 """
 from __future__ import annotations
 
@@ -16,6 +17,35 @@ DOSE = ("dpLog", "dose")  # Menge einer einzelnen Nachfüllung
 # Nur diese Nachrichten verlassen den Vermittler. Alles andere (Zugangsdaten, WLAN, ...)
 # wird nur durchgereicht und nie gelesen.
 WANTED = frozenset({REPORT, DOSE})
+
+
+def _frame(serial: str, topic: str, subtopic: str, joinid: str, data: bytes) -> bytes:
+    return b"\x00".join((serial.encode(), topic.encode(), subtopic.encode(), joinid.encode(), data))
+
+
+def frame_login_ok(serial: str, ping_interval: int = 20) -> bytes:
+    """Antwort der Cloud auf `geConnect/login`."""
+    body = json.dumps({"status": "success", "pingInterval": ping_interval}).encode()
+    return _frame(serial, "geReport", "login", "", body + b"\x00")
+
+
+def frame_time(serial: str, when) -> bytes:
+    """`geSet/time`, wie die Cloud die Uhrzeit setzt (zweistelliges Jahr, Montag = 1)."""
+    body = json.dumps({
+        "year": when.year % 100, "month": when.month, "day": when.day, "weekday": when.isoweekday(),
+        "hour": when.hour, "minutes": when.minute, "seconds": when.second,
+    }).encode()
+    return _frame(serial, "geSet", "time", "", body + b"\x00")
+
+
+def frame_join(serial: str, joinid: str) -> bytes:
+    """`daConnect/join`: meldet die Cloud beim Gerät an."""
+    return _frame(serial, "daConnect", "join", joinid, serial.encode() + b"\x00")
+
+
+def frame_get_all(serial: str, joinid: str) -> bytes:
+    """`dpGet/all`: fragt den kompletten Status ab."""
+    return _frame(serial, "dpGet", "all", joinid, b"\x00")
 
 
 def split_message(payload: bytes) -> tuple[str, str, str, bytes] | None:

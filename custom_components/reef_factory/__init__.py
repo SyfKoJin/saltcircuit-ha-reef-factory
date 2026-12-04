@@ -1,4 +1,5 @@
 """Reef Factory (inoffiziell, nur lesen): Reef Flare und Dosing Pump ATO."""
+import logging
 from datetime import timedelta
 
 from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY
@@ -16,11 +17,13 @@ from .const import ATO_NAME, CONF_SERIAL, CONF_TYPE, DOMAIN, FLARE_NAME, TYPE_AT
 from .flare import scan
 from .flare.coordinator import FlareCoordinator
 
+_LOGGER = logging.getLogger(__name__)
+
 DISCOVERY_INTERVAL = timedelta(hours=1)
 
 PLATFORMS = {
     TYPE_FLARE: [Platform.SENSOR],
-    TYPE_ATO: [Platform.SENSOR, Platform.BINARY_SENSOR],
+    TYPE_ATO: [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.EVENT],
 }
 
 
@@ -29,8 +32,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     async def discover(_now=None) -> None:
         known = {entry.unique_id for entry in hass.config_entries.async_entries(DOMAIN)}
+        _LOGGER.debug("Suche nach neuen Reef-Flare-Lampen im Heimnetz")
         for found in await scan.find_flares(hass):
             if found["serial"] not in known:
+                _LOGGER.info("Neue Reef Flare %s unter %s gefunden, wird unter Entdeckt angeboten",
+                             found["serial"], found["host"])
                 discovery_flow.async_create_flow(
                     hass, DOMAIN, context={"source": SOURCE_INTEGRATION_DISCOVERY}, data=found
                 )

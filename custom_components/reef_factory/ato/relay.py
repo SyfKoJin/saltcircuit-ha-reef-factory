@@ -8,7 +8,9 @@ Dieses Modul benötigt kein Home Assistant und ist einzeln testbar.
 from __future__ import annotations
 
 import asyncio
+import base64
 import datetime
+import hashlib
 import ipaddress
 import logging
 import os
@@ -20,6 +22,7 @@ import time
 import zlib
 from collections.abc import Callable
 
+from . import protocol as pr
 from .protocol import WANTED, split_message
 
 _LOGGER = logging.getLogger(__name__)
@@ -29,8 +32,28 @@ DECODE_PORT = 444  # ESP32-Geräte (z. B. Dosing Pump ATO): TLS, hier wird mitge
 RAW_PORTS = (442, 80, 443, 445, 446)  # Klartext bzw. App: nur durchgereicht, nie gelesen
 REQUIRED_PORTS = (442, 444)  # ohne diese verlöre ein Gerät seine Cloud-Verbindung
 LIMIT = 1 << 20
+IDLE_SECONDS = 120  # ohne jede Meldung (Geräte melden sich mindestens alle ~20 s) gilt die Verbindung als tot
+LIVE_SECONDS = 60  # so lange gehört eine Seriennummer der bestehenden Verbindung
+RETRY_CLOUD_SECONDS = 120  # im Notbetrieb: so oft wird geprüft, ob die Cloud wieder da ist
+POLL_SECONDS = 30  # im Notbetrieb: so oft wird der Status abgefragt
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 MessageCallback = Callable[[str, str, str, bytes], None]
+
+
+class _Conn:
+    """Zustand einer Geräteverbindung: Adresse, Seriennummer, letzte Meldung."""
+
+    def __init__(self, peer: str, writer, claim) -> None:
+        self.peer, self.writer, self._claim = peer, writer, claim
+        self.serial: str | None = None
+        self.last = time.monotonic()
+        self.refused = False
+
+    def see(self, serial: str) -> bool:
+        """Meldet die Seriennummer aus einer Nachricht; False, wenn sie einem anderen Gerät gehört."""
+        self.last = time.monotonic()
+        return self._claim(self, serial)
 
 
 # --- Mitlesen ---------------------------------------------------------------------
@@ -121,6 +144,9 @@ class _Tap:
 
     def _deliver(self, data: bytes) -> None:
         message = split_message(data)
+        if message is not None:
+            # nur Seriennummer und Meldungstyp, nie der Inhalt
+            _LOGGER.debug("ATO-Meldung %s von %s: %s/%s", self.direction, message[0], message[1], message[2])
         if message is not None and self.on_serial is not None:
             try:
                 self.on_serial(message[0])  # nur die Seriennummer, nie der Inhalt
@@ -264,6 +290,8 @@ class AtoRelay:
         self._warned_tls = False
         self.writers: set = set()
         self.servers: list = []
+        self._live: dict[str, _Conn] = {}
+        self._refused: set = set()
 
     async def start(self, host: str = "0.0.0.0", ports: dict[int, int] | None = None) -> list[int]:
         """Lauscht auf den Cloud-Ports; `ports` ordnet Cloud-Port einem lokalen Port zu (Tests)."""
@@ -331,9 +359,30 @@ class AtoRelay:
         except Exception:  # noqa: BLE001
             _LOGGER.exception("Statusmeldung fehlgeschlagen")
 
+    def _claim(self, conn: _Conn, serial: str) -> bool:
+        """Eine Seriennummer gehört der Verbindung, die sie gerade benutzt: ein anderes Gerät kommt nur herein,
+        wenn die bestehende Verbindung eine Minute still war (ein Gerät mit neuer Adresse darf es dann)."""
+        if conn.serial == serial:
+            return True
+        holder = self._live.get(serial)
+        if holder is not None and holder is not conn and holder.peer != conn.peer \
+                and time.monotonic() - holder.last < LIVE_SECONDS:
+            if (serial, conn.peer) not in self._refused:
+                self._refused.add((serial, conn.peer))
+                _LOGGER.warning("Verbindung für %s von %s abgelehnt: das Gerät ist von %s verbunden",
+                                serial, conn.peer, holder.peer)
+            conn.refused = True
+            reset(conn.writer)
+            return False
+        conn.serial = serial
+        self._live[serial] = conn
+        return True
+
     async def _handle(self, port: int, decode: bool, reader, writer) -> None:
         peer = (writer.get_extra_info("peername") or ("?",))[0]
+        _LOGGER.debug("Verbindung von %s auf Port %s", peer, port)
         self.writers.add(writer)
+        conn = _Conn(peer, writer, self._claim) if decode else None
         up = None
         announced = False
         try:
@@ -349,29 +398,60 @@ class AtoRelay:
                 up_reader, up = await self._connect_cloud(port, tls=decode)
             except (OSError, asyncio.TimeoutError) as err:
                 _LOGGER.debug("Cloud nicht erreichbar (Port %s): %s", port, str(err)[:120])
+                if decode:
+                    _LOGGER.warning("Reef-Factory-Cloud nicht erreichbar (%s): Notbetrieb für %s, Home Assistant "
+                                    "beantwortet das Gerät selbst", str(err)[:80] or type(err).__name__, peer)
+                    announced = True
+                    self._state(True)
+                    await self._serve_locally(reader, writer, conn, port)
                 return
             self.writers.add(up)
             if decode:
                 announced = True
                 self._state(True)
             shared: dict = {}
-            taps = (_Tap("device", shared, self.on_message, self.on_serial), _Tap("cloud", shared, None)) if decode else (None, None)
+            taps = (
+                _Tap("device", shared, lambda *m: None if conn.refused else self.on_message(*m), conn.see),
+                _Tap("cloud", shared, None),
+            ) if decode else (None, None)
+            if decode and self.on_serial is not None:
+                inner_see = conn.see
 
-            async def pipe(source, target, tap) -> None:
-                while data := await source.read(65536):
+                def see(serial: str, _inner=inner_see) -> bool:
+                    ok = _inner(serial)
+                    if ok:
+                        self.on_serial(serial)
+                    return ok
+
+                taps[0].on_serial = see
+
+            async def pipe(source, target, tap, idle=None) -> None:
+                while True:
+                    try:
+                        data = await (asyncio.wait_for(source.read(65536), idle) if idle else source.read(65536))
+                    except asyncio.TimeoutError:
+                        _LOGGER.warning("Keine Meldung von %s seit %s s: Verbindung wird beendet", peer, idle)
+                        return
+                    if not data:
+                        return
+                    if conn is not None and tap is taps[0]:
+                        conn.last = time.monotonic()
                     target.write(data)
                     await target.drain()
                     if tap:
                         tap.feed(data)
 
-            tasks = [asyncio.create_task(pipe(reader, up, taps[0])),
+            tasks = [asyncio.create_task(pipe(reader, up, taps[0], IDLE_SECONDS if decode else None)),
                      asyncio.create_task(pipe(up_reader, writer, taps[1]))]
             _, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
         finally:
-            if announced:
+            _LOGGER.debug("Verbindung von %s auf Port %s beendet", peer, port)
+            if conn is not None and conn.serial and self._live.get(conn.serial) is conn:
+                del self._live[conn.serial]
+            if announced and not (conn is not None and conn.refused):
                 self._state(False)
             for w in (writer, up):
                 if w is not None:
@@ -380,3 +460,120 @@ class AtoRelay:
                         reset(w)
                     else:
                         w.close()
+
+    # --- Notbetrieb: die echte Cloud ist nicht erreichbar ---------------------------
+
+    async def _serve_locally(self, reader, writer, conn: _Conn, port: int) -> None:
+        """Nimmt das Gerät selbst an (WebSocket), quittiert die Anmeldung und fragt den Status ab."""
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 20)
+        lines = head.decode("latin1").split("\r\n")
+        headers = {k.strip().lower(): v.strip() for k, _, v in (line.partition(":") for line in lines[1:])}
+        key = headers.get("sec-websocket-key")
+        if not key:
+            return
+        accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+        offered = [p.strip() for p in headers.get("sec-websocket-protocol", "").split(",") if p.strip()]
+        answer = ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                  f"Sec-WebSocket-Accept: {accept}\r\n")
+        if offered:
+            answer += f"Sec-WebSocket-Protocol: {offered[0]}\r\n"
+        writer.write((answer + "\r\n").encode())
+        await writer.drain()
+        retry = asyncio.create_task(self._retry_cloud(writer, port))
+        poll: asyncio.Task | None = None
+        message = bytearray()
+        try:
+            while True:
+                try:
+                    opcode, fin, payload = await asyncio.wait_for(_read_frame(reader), IDLE_SECONDS)
+                except asyncio.TimeoutError:
+                    _LOGGER.warning("Keine Meldung von %s seit %s s: Verbindung wird beendet", conn.peer, IDLE_SECONDS)
+                    return
+                conn.last = time.monotonic()
+                if opcode == 8:
+                    return
+                if opcode == 9:
+                    writer.write(_ws_frame(10, payload))
+                    continue
+                if opcode == 10:
+                    continue
+                message = bytearray(payload) if opcode in (1, 2) else message + payload
+                if not fin:
+                    continue
+                data, message = bytes(message), bytearray()
+                parsed = split_message(data)
+                if parsed is None or not conn.see(parsed[0]):
+                    if conn.refused:
+                        return
+                    continue
+                serial = parsed[0]
+                if self.on_serial is not None:
+                    self.on_serial(serial)
+                if parsed[1:3] == ("geConnect", "login"):
+                    writer.write(_ws_frame(2, pr.frame_login_ok(serial)))
+                    writer.write(_ws_frame(2, pr.frame_time(serial, datetime.datetime.now())))
+                    if poll is None:
+                        poll = asyncio.create_task(self._poll(writer, serial))
+                elif parsed[1:3] in WANTED:
+                    try:
+                        self.on_message(*parsed)
+                    except Exception:  # noqa: BLE001
+                        _LOGGER.exception("Auswertung der Meldung %s/%s fehlgeschlagen", parsed[1], parsed[2])
+                await writer.drain()
+        finally:
+            retry.cancel()
+            if poll is not None:
+                poll.cancel()
+
+    async def _poll(self, writer, serial: str) -> None:
+        joinid = str(int(time.time() * 1000))
+        await asyncio.sleep(1.0)
+        while True:
+            writer.write(_ws_frame(2, pr.frame_join(serial, joinid)))
+            writer.write(_ws_frame(2, pr.frame_get_all(serial, joinid)))
+            await writer.drain()
+            await asyncio.sleep(POLL_SECONDS)
+
+    async def _retry_cloud(self, writer, port: int) -> None:
+        """Ist die Cloud wieder erreichbar, wird das Gerät getrennt; es verbindet sich dann über die Cloud neu."""
+        while True:
+            await asyncio.sleep(RETRY_CLOUD_SECONDS)
+            try:
+                _, probe = await self._connect_cloud(port, tls=True)
+            except (OSError, asyncio.TimeoutError):
+                continue
+            probe.close()
+            _LOGGER.info("Reef-Factory-Cloud wieder erreichbar: Gerät verbindet sich neu")
+            reset(writer)
+            return
+
+
+async def _read_frame(reader) -> tuple[int, bool, bytes]:
+    """Ein WebSocket-Frame vom Gerät (maskiert), ohne Erweiterungen."""
+    first, second = await reader.readexactly(2)
+    size = second & 0x7F
+    if first & 0x70:
+        raise ValueError("unexpected WebSocket extension")
+    if size == 126:
+        size = int.from_bytes(await reader.readexactly(2), "big")
+    elif size == 127:
+        size = int.from_bytes(await reader.readexactly(8), "big")
+    if size > LIMIT:
+        raise ValueError("frame too large")
+    mask = await reader.readexactly(4) if second & 0x80 else b""
+    payload = await reader.readexactly(size)
+    if mask:
+        payload = bytes(c ^ mask[i & 3] for i, c in enumerate(payload))
+    return first & 0x0F, bool(first & 0x80), payload
+
+
+def _ws_frame(opcode: int, payload: bytes) -> bytes:
+    """Ein WebSocket-Frame vom Server (nicht maskiert)."""
+    size = len(payload)
+    if size < 126:
+        head = bytes([0x80 | opcode, size])
+    elif size < 1 << 16:
+        head = bytes([0x80 | opcode, 126]) + size.to_bytes(2, "big")
+    else:
+        head = bytes([0x80 | opcode, 127]) + size.to_bytes(8, "big")
+    return head + payload

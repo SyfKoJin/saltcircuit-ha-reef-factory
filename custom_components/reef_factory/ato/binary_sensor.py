@@ -17,8 +17,18 @@ CONNECTION = BinarySensorEntityDescription(
 )
 
 
+CONTAINER_LOW = BinarySensorEntityDescription(
+    key="container_low",
+    name="Behälter fast leer",
+    device_class=BinarySensorDeviceClass.PROBLEM,
+    # Der Zähler stimmt nur, wenn er in der Reef-Factory-App gepflegt wird: standardmäßig aus
+    entity_registry_enabled_default=False,
+)
+LOW_PERCENT = 10
+
+
 def async_setup_entities(coordinator, async_add_entities):
-    async_add_entities([AtoConnection(coordinator, CONNECTION)])
+    async_add_entities([AtoConnection(coordinator, CONNECTION), AtoContainerLow(coordinator, CONTAINER_LOW)])
 
 
 class AtoConnection(CoordinatorEntity, BinarySensorEntity):
@@ -37,3 +47,15 @@ class AtoConnection(CoordinatorEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool:
         return bool(self.coordinator.data.get("connected"))
+
+
+class AtoContainerLow(AtoConnection):
+    """Zählerstand des Behälters unter 10 %."""
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.data.get("fill_percent") is not None
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.data["fill_percent"] < LOW_PERCENT

@@ -6,6 +6,7 @@ import ssl
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(__file__))
 from ato_import import protocol as pr  # noqa: E402
@@ -58,12 +59,16 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
         async def cloud(reader, writer):
             self.cloud_got += await reader.readexactly(len(REQUEST))
             writer.write(RESPONSE + DOWNSTREAM)
-            self.cloud_got += await reader.readexactly(len(UPSTREAM))
+            try:
+                self.cloud_got += await reader.readexactly(len(UPSTREAM))
+            except asyncio.IncompleteReadError:
+                pass  # das Gerät hat vorher getrennt
             await writer.drain()
             writer.close()
 
         self.cloud = await asyncio.start_server(cloud, "127.0.0.1", 0, ssl=self.server_ctx)
         cloud_port = self.cloud.sockets[0].getsockname()[1]
+        self.cloud_port = cloud_port
         self.port = free_port()
         self.relay = rl.AtoRelay(
             self.server_ctx, ssl.create_default_context(cafile=self.cert),
@@ -113,16 +118,86 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.3)
         self.assertEqual(self.states, [])
 
-    async def test_cloud_unreachable_closes_device_connection(self):
+    async def _local_device(self):
+        """Gerät, das sich mit WebSocket-Handshake meldet, während die Cloud nicht erreichbar ist."""
         self.relay.upstream_ports = {444: free_port()}  # dort lauscht niemand
         reader, writer = await self._device()
-        writer.write(REQUEST)
-        try:
-            data = await asyncio.wait_for(reader.read(), 5)
-        except ConnectionError:
-            data = b""
-        self.assertEqual(data, b"")
-        self.assertEqual(self.states, [])
+        writer.write(b"GET /hardware32 HTTP/1.1\r\nHost: api.reeffactory.com\r\nUpgrade: websocket\r\n"
+                     b"Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                     b"Sec-WebSocket-Protocol: reeffactory\r\n\r\n")
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+        return reader, writer, head
+
+    @staticmethod
+    async def _server_frame(reader):
+        first, second = await asyncio.wait_for(reader.readexactly(2), 5)
+        payload = await reader.readexactly(second & 0x7F)
+        return first & 0x0F, payload
+
+    async def test_cloud_unreachable_is_served_locally(self):
+        with patch.object(rl, "POLL_SECONDS", 0.2):
+            reader, writer, head = await self._local_device()
+            self.assertIn(b"101 Switching Protocols", head)
+            self.assertIn(b"Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", head)  # Beispiel aus RFC 6455
+            self.assertIn(b"Sec-WebSocket-Protocol: reeffactory", head)
+            writer.write(ws(LOGIN, True))
+            await writer.drain()
+            topics = []
+            for _ in range(2):
+                opcode, payload = await self._server_frame(reader)
+                self.assertEqual(opcode, 2)
+                topics.append(tuple(payload.split(b"\x00")[1:3]))
+            self.assertEqual(topics, [(b"geReport", b"login"), (b"geSet", b"time")])
+            for _ in range(2):  # Anmeldung und Statusabfrage der echten Cloud
+                _, payload = await self._server_frame(reader)
+                topics.append(tuple(payload.split(b"\x00")[1:3]))
+            self.assertEqual(topics[2:], [(b"daConnect", b"join"), (b"dpGet", b"all")])
+            writer.write(ws(b"", True, opcode=9))  # ping wird beantwortet
+            writer.write(ws(REPORT, True))
+            writer.write(ws(OTHER, True))
+            await writer.drain()
+            await asyncio.sleep(0.5)
+            self.assertEqual([m[1:3] for m in self.messages], [pr.REPORT])  # Zugangsdaten werden nie gelesen
+            self.assertNotIn("SECRET", repr(self.messages))
+            self.assertEqual(self.states, [True])
+            writer.close()
+            await asyncio.sleep(0.3)
+            self.assertEqual(self.states, [True, False])
+
+    async def test_silent_connection_is_dropped(self):
+        with patch.object(rl, "IDLE_SECONDS", 0.5):
+            reader, writer, _ = await self._local_device()  # Notbetrieb: Gerät schweigt nach dem Handshake
+            try:
+                data = await asyncio.wait_for(reader.read(), 5)
+            except ConnectionError:
+                data = b""
+            self.assertEqual(data, b"")
+            # auch durchgereichte Verbindung ohne Meldung des Geräts
+            self.relay.upstream_ports = {444: self.cloud_port}
+            reader, writer = await self._device()
+            writer.write(REQUEST)
+            try:
+                await asyncio.wait_for(reader.read(), 5)
+            except ConnectionError:
+                pass
+            await asyncio.sleep(0.2)
+            self.assertEqual(self.states[-1], False)
+
+    async def test_serial_of_a_live_device_is_not_given_to_another_address(self):
+        class Writer:
+            transport = type("T", (), {"aborted": False, "abort": lambda self: setattr(self, "aborted", True)})()
+
+            def get_extra_info(self, name):
+                return None
+
+        first, other = rl._Conn("192.168.10.5", Writer(), self.relay._claim), rl._Conn("192.168.10.9", Writer(), self.relay._claim)
+        self.assertTrue(first.see("RFDA010000000000"))
+        self.assertTrue(first.see("RFDA010000000000"))
+        self.assertFalse(other.see("RFDA010000000000"))
+        self.assertTrue(other.refused and other.writer.transport.aborted)
+        first.last -= rl.LIVE_SECONDS + 1  # alte Verbindung ist still geworden
+        third = rl._Conn("192.168.10.9", Writer(), self.relay._claim)
+        self.assertTrue(third.see("RFDA010000000000"))
 
     async def test_required_port_in_use_raises(self):
         busy = await asyncio.start_server(lambda r, w: None, "127.0.0.1", 0)

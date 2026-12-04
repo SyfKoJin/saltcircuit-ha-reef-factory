@@ -271,3 +271,40 @@ async def test_dns_helper_runs_with_entry(hass, simulation):
     assert entry.runtime_data.dns is not None
     assert ir.async_get(hass).async_get_issue(DOMAIN, "dns_port_busy") is None
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_refill_event_and_container_low(hass, simulation):
+    from homeassistant.helpers import entity_registry as er
+
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_TYPE: TYPE_ATO, CONF_SERIAL: SERIAL}, unique_id=SERIAL)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    event_id = registry.async_get_entity_id("event", DOMAIN, f"{SERIAL}_refill_event")
+    low_id = registry.async_get_entity_id("binary_sensor", DOMAIN, f"{SERIAL}_container_low")
+    assert event_id and low_id
+    assert registry.async_get(low_id).disabled_by is not None  # standardmäßig aus (Zähler nicht verlässlich)
+    registry.async_update_entity(low_id, disabled_by=None)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    reader, writer = await connect_device(simulation)
+    await settle(hass)
+    # ein Bericht allein löst kein Ereignis aus, auch nicht beim ersten Mal
+    writer.write(ws(message("dpReport", "all", REPORT)))
+    await writer.drain()
+    await settle(hass)
+    assert hass.states.get(event_id).state == "unknown"
+    assert hass.states.get(low_id).state == "on"  # 0,04 % laut Zähler
+
+    writer.write(ws(message("dpLog", "dose", DOSE)))
+    await writer.drain()
+    await settle(hass)
+    state = hass.states.get(event_id)
+    assert state.attributes["event_type"] == "refill" and state.attributes["ml"] == 12.35
+
+    writer.close()
+    await settle(hass)
+    assert hass.states.get(event_id).state == state.state  # Trennen löst nichts aus

@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.7.0
+- Dosing Pump ATO: Notbetrieb ohne Cloud. Ist die Reef-Factory-Cloud nicht erreichbar, beantwortet Home Assistant die Anmeldung der ATO selbst und fragt den Status ab; alle 2 Minuten wird geprüft, ob die Cloud zurück ist.
+- Schutz: Die Seriennummer eines aktiven Geräts wird keiner anderen Adresse gegeben; Verbindungen ohne Meldung für 2 Minuten werden beendet.
+- Neu: Ereignis „Nachfüllung“ und Binärsensor „Behälter fast leer“ (standardmäßig deaktiviert).
+
 ## 0.6.1
 - Mini-DNS: Fragen werden zuerst an den Router weitergereicht (Standard-Gateway), danach an die DNS-Server des Hosts; das interne Netz von Home Assistant und die eigene Adresse werden ausgelassen, damit keine Schleife entsteht, wenn der Router Home Assistant als DNS-Server verteilt.
 
