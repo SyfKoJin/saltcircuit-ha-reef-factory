@@ -1,5 +1,15 @@
 # Änderungen
 
+## 0.5.0
+- Reef Flare wird über die Seriennummer zugeordnet; die IP-Adresse wird nur als zuletzt bekannter Wert gespeichert und automatisch nachgeführt, wenn die Lampe unter einer neuen Adresse antwortet.
+- Reef Flare hinzufügen: kein Feld für die IP-Adresse mehr, es werden nur im Heimnetz gefundene Lampen zur Auswahl angezeigt.
+- Reef Flare: Nur wenn die Suche nichts findet, gibt es zusätzlich die Möglichkeit, die Adresse selbst einzutragen (wird geprüft).
+- Dosing Pump ATO: Beim Hinzufügen beobachtet Home Assistant den Datenverkehr und bietet die Seriennummer des sich meldenden Geräts an; manuelle Eingabe nur, wenn nichts gemeldet wurde.
+- Neue Lampen im Heimnetz werden im Hintergrund gefunden (beim Start und stündlich) und unter „Entdeckt“ angeboten.
+
+## 0.4.0
+- Reef Flare: Beim Hinzufügen kann die IP-Adresse leer bleiben, dann wird das Heimnetz nach der Lampe durchsucht (Konfigurationsabfrage auf Port 80, Seriennummer muss zu einer Reef Flare gehören).
+
 ## 0.3.0
 - Neue gemeinsame Integration `reef_factory` (ersetzt `reef_factory_ha`): Reef Flare und Dosing Pump ATO in einer Integration, Auswahl beim Hinzufügen.
 - Neu: Dosing Pump ATO (nur lesen). Das Gerät meldet sich bei einem Vermittler in Home Assistant, der alles unverändert an die Reef-Factory-Cloud weiterleitet. Die App bleibt nutzbar.

@@ -1,17 +1,46 @@
 """Reef Factory (inoffiziell, nur lesen): Reef Flare und Dosing Pump ATO."""
+from datetime import timedelta
+
+from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY
+from homeassistant.helpers import discovery_flow
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.start import async_at_started
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_NAME, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from .ato.coordinator import AtoCoordinator
-from .const import ATO_NAME, CONF_SERIAL, CONF_TYPE, FLARE_NAME, TYPE_ATO, TYPE_FLARE
+from .const import ATO_NAME, CONF_SERIAL, CONF_TYPE, DOMAIN, FLARE_NAME, TYPE_ATO, TYPE_FLARE
+from .flare import scan
 from .flare.coordinator import FlareCoordinator
+
+DISCOVERY_INTERVAL = timedelta(hours=1)
 
 PLATFORMS = {
     TYPE_FLARE: [Platform.SENSOR],
     TYPE_ATO: [Platform.SENSOR, Platform.BINARY_SENSOR],
 }
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Sucht neue Lampen im Heimnetz und bietet sie unter "Entdeckt" an."""
+
+    async def discover(_now=None) -> None:
+        known = {entry.unique_id for entry in hass.config_entries.async_entries(DOMAIN)}
+        for found in await scan.find_flares(hass):
+            if found["serial"] not in known:
+                discovery_flow.async_create_flow(
+                    hass, DOMAIN, context={"source": SOURCE_INTEGRATION_DISCOVERY}, data=found
+                )
+
+    async def start(_hass) -> None:
+        hass.async_create_task(discover(), "reef_factory_discovery")
+        async_track_time_interval(hass, discover, DISCOVERY_INTERVAL, cancel_on_shutdown=True)
+
+    async_at_started(hass, start)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

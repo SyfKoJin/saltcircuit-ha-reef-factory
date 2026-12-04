@@ -53,7 +53,7 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
         self.cert = cert
         self.server_ctx = rl.server_context(cert, key)
         self.client_ctx = ssl.create_default_context(cafile=cert)
-        self.messages, self.states, self.cloud_got = [], [], bytearray()
+        self.messages, self.states, self.serials, self.cloud_got = [], [], [], bytearray()
 
         async def cloud(reader, writer):
             self.cloud_got += await reader.readexactly(len(REQUEST))
@@ -68,7 +68,7 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
         self.relay = rl.AtoRelay(
             self.server_ctx, ssl.create_default_context(cafile=self.cert),
             lambda *msg: self.messages.append(msg), self.states.append,
-            upstream_ip="127.0.0.1", upstream_ports={444: cloud_port})
+            upstream_ip="127.0.0.1", upstream_ports={444: cloud_port}, on_serial=self.serials.append)
         await self.relay.start("127.0.0.1", {444: self.port})
 
     async def asyncTearDown(self):
@@ -103,6 +103,8 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
         for secret in ("SECRET", "example.org", "geConnect", "wifi"):
             self.assertNotIn(secret, text)
         self.assertEqual(self.states, [True, False])
+        # die Seriennummer wird für die Suche gemeldet, sonst nichts
+        self.assertEqual(set(self.serials), {"RFDA010000000000"})
 
     async def test_rejected_certificate_does_not_announce_a_connection(self):
         with self.assertRaises(ssl.SSLError):

@@ -7,10 +7,13 @@ import os
 import socket
 import ssl
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.reef_factory.ato import coordinator as coordinator_module
+from custom_components.reef_factory.ato import discovery as discovery_module
 from custom_components.reef_factory.ato import relay as rl
 from custom_components.reef_factory.const import CONF_SERIAL, CONF_TYPE, DOMAIN, TYPE_ATO
 from homeassistant.config_entries import SOURCE_USER
@@ -52,6 +55,8 @@ async def simulation(socket_enabled, tmp_path):
         await writer.drain()
         try:
             await reader.read()
+        except ConnectionError:
+            pass  # der Vermittler hat die Verbindung beendet
         finally:
             writer.close()
 
@@ -60,20 +65,23 @@ async def simulation(socket_enabled, tmp_path):
     device_port = free_port()
 
     class TestRelay(rl.AtoRelay):
-        def __init__(self, server, upstream, on_message, on_state):
+        def __init__(self, server, upstream, on_message, on_state, **kwargs):
             super().__init__(server, ssl.create_default_context(cafile=cert), on_message, on_state,
-                             upstream_ip="127.0.0.1", upstream_ports={444: cloud_port})
+                             upstream_ip="127.0.0.1", upstream_ports={444: cloud_port}, **kwargs)
 
         async def start(self, host="127.0.0.1", ports=None):
             return await super().start(host, {444: device_port})
 
     original = coordinator_module.AtoRelay
+    original_discovery = discovery_module.AtoRelay
     coordinator_module.AtoRelay = TestRelay
+    discovery_module.AtoRelay = TestRelay
     device_ctx = ssl.create_default_context()  # die ATO prüft das Zertifikat nicht
     device_ctx.check_hostname = False
     device_ctx.verify_mode = ssl.CERT_NONE
     yield {"port": device_port, "client_ctx": device_ctx}
     coordinator_module.AtoRelay = original
+    discovery_module.AtoRelay = original_discovery
     cloud_server.close()
 
 
@@ -167,19 +175,68 @@ async def test_busy_port_retries_later(hass, socket_enabled):
         coordinator_module.AtoRelay = original
 
 
-async def test_config_flow(hass):
+async def start_ato_flow(hass):
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["flare", "ato"]
-    form = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "ato"})
-    assert form["type"] is FlowResultType.FORM
+    return await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "ato"})
+
+
+async def test_flow_finds_ato_by_its_traffic(hass, simulation):
+    progress = await start_ato_flow(hass)
+    assert progress["type"] is FlowResultType.SHOW_PROGRESS
+    await asyncio.sleep(0.3)  # der Vermittler lauscht jetzt (kein block_till_done: die Suche läuft noch)
+    # die ATO verbindet sich (Seriennummer steht in jeder Nachricht, hier die Anmeldung)
+    reader, writer = await connect_device(simulation)
+    writer.write(ws(message("geConnect", "login", b'{"token":"SECRETTOKEN"}\x00')))
+    await writer.drain()
+    await asyncio.sleep(0.3)
+    form = await hass.config_entries.flow.async_configure(progress["flow_id"])
+    assert form["type"] is FlowResultType.FORM and form["step_id"] == "ato_confirm"
+    assert form["description_placeholders"] == {"serial": SERIAL}
+    done = await hass.config_entries.flow.async_configure(form["flow_id"], {})
+    assert done["type"] is FlowResultType.CREATE_ENTRY
+    assert done["data"] == {CONF_TYPE: TYPE_ATO, CONF_SERIAL: SERIAL, "name": "Aquarium_ATO"}
+    assert "SECRETTOKEN" not in repr(done)
+    writer.close()
+    await hass.async_block_till_done()
+
+
+async def test_flow_ignores_other_devices(hass, simulation):
+    progress = await start_ato_flow(hass)
+    await asyncio.sleep(0.3)
+    reader, writer = await connect_device(simulation)
+    writer.write(ws(message("geConnect", "login", b"{}\x00", serial="XYZ123")))  # keine ATO
+    await writer.drain()
+    await asyncio.sleep(0.3)
+    again = await hass.config_entries.flow.async_configure(progress["flow_id"])
+    assert again["type"] is FlowResultType.SHOW_PROGRESS
+    hass.config_entries.flow.async_abort(progress["flow_id"])  # beendet die Suche
+    writer.close()
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("found", [None])
+async def test_flow_manual_serial_only_when_none_found(hass, found):
+    with patch.object(discovery_module, "wait_for_serial", AsyncMock(return_value=found)):
+        progress = await start_ato_flow(hass)
+        await hass.async_block_till_done()
+        menu = await hass.config_entries.flow.async_configure(progress["flow_id"])
+    assert menu["type"] is FlowResultType.MENU and menu["step_id"] == "ato_none"
+    assert menu["menu_options"] == ["ato", "ato_manual"]
+    form = await hass.config_entries.flow.async_configure(menu["flow_id"], {"next_step_id": "ato_manual"})
     bad = await hass.config_entries.flow.async_configure(form["flow_id"], {CONF_SERIAL: "RFRFS123"})
     assert bad["errors"] == {"base": "invalid_serial"}
     ok = await hass.config_entries.flow.async_configure(form["flow_id"], {CONF_SERIAL: " rfda000000000001 "})
-    assert ok["type"] is FlowResultType.CREATE_ENTRY
-    assert ok["data"] == {CONF_TYPE: TYPE_ATO, CONF_SERIAL: "RFDA000000000001", "name": "Aquarium_ATO"}
-    assert ok["title"] == "Aquarium_ATO"
+    assert ok["type"] is FlowResultType.CREATE_ENTRY and ok["data"][CONF_SERIAL] == "RFDA000000000001"
+    # eine zweite ATO ist nicht möglich
     again = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     second = await hass.config_entries.flow.async_configure(again["flow_id"], {"next_step_id": "ato"})
-    assert second["type"] is FlowResultType.ABORT
-    assert second["reason"] == "single_ato"
+    assert second["type"] is FlowResultType.ABORT and second["reason"] == "single_ato"
+
+
+async def test_flow_port_busy(hass):
+    with patch.object(discovery_module, "wait_for_serial", AsyncMock(side_effect=OSError(98, "in use"))):
+        progress = await start_ato_flow(hass)
+        await hass.async_block_till_done()
+    # der Dialog wurde automatisch beendet, es bleibt kein offener Vorgang
+    assert hass.config_entries.flow.async_progress() == []
+    assert hass.config_entries.async_entries(DOMAIN) == []

@@ -14,12 +14,16 @@ Zeigt Geräte von Reef Factory in Home Assistant an. **Nur lesen**, es wird nich
 4. Einstellungen → Geräte & Dienste → Integration hinzufügen → **Reef Factory**.
 
 ## Reef Flare
-IP-Adresse der Lampe eintragen (am besten im Router fest vergeben). Gerätename vorgegeben als `Aquarium_Reef_Flare`, änderbar.
+Beim Hinzufügen gibt es kein Feld für eine IP-Adresse: Die Integration durchsucht dein Heimnetz (das /24-Netz von Home Assistant) nach Geräten, die wie eine Reef Flare antworten, und zeigt die Treffer zur Auswahl an (schon eingerichtete Lampen werden ausgelassen). Findet sie nichts, kannst du die Suche wiederholen oder (nur dann) die Adresse der Lampe selbst eintragen; die Adresse wird geprüft, es muss eine Reef Flare antworten. Gerätename vorgegeben als `Aquarium_Reef_Flare`, änderbar.
+
+**Zuordnung über die Seriennummer:** Die Lampe wird an ihrer Seriennummer erkannt. Die IP-Adresse gilt nur, solange das Gerät dort antwortet: Fällt die Verbindung aus, sucht die Integration die Lampe im Netz (höchstens alle 10 Minuten) und übernimmt die neue Adresse automatisch.
+
+**Automatisch entdeckt:** Sobald die Integration einmal eingerichtet ist (Lampe oder ATO), sucht sie beim Start und danach stündlich nach neuen Lampen im Netz. Gefundene erscheinen in Geräte & Dienste oben unter „Entdeckt“ und müssen nur noch bestätigt werden.
 
 ## Dosing Pump ATO
 Die ATO verbindet sich mit `api.reeffactory.com:444` (TLS ohne strenge Zertifikatsprüfung). Damit Home Assistant mitlesen kann:
 1. Im DNS (z. B. AdGuard Home oder Router) `api.reeffactory.com` auf die IP deines Home Assistant umleiten.
-2. Integration hinzufügen und die Seriennummer (beginnt mit `RFDA`) eintragen.
+2. Integration hinzufügen und „Dosing Pump ATO“ wählen. Home Assistant wartet bis zu zwei Minuten, bis sich eine ATO meldet (nach dem Einschalten oder kurzem Stromtrennen), und zeigt ihre Seriennummer (beginnt mit `RFDA`) zur Bestätigung an. Meldet sich keine, kannst du erneut warten oder (nur dann) die Seriennummer selbst eintragen.
 3. Der Vermittler leitet alle Daten unverändert an die echte Cloud weiter (Adresse über öffentliches DNS 1.1.1.1), die App funktioniert weiter.
 
 Die Ports 442 und 444 müssen auf dem Home-Assistant-Host frei sein. Das Zertifikat wird selbst erzeugt und liegt im Konfigurationsordner unter `reef_factory/`.

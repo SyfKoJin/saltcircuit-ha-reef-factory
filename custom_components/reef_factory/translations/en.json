@@ -9,17 +9,59 @@
           "ato": "Dosing Pump ATO"
         }
       },
-      "flare": {
+      "ato": {
+        "title": "Search for Dosing Pump ATO",
+        "description": "Home Assistant waits for the ATO to connect. api.reeffactory.com must point to this server in DNS. The ATO connects after power-up; if nothing happens, unplug it briefly."
+      },
+      "flare_pick": {
         "title": "Add Reef Flare",
-        "description": "The light is polled over your home network using its IP address.",
+        "description": "Lamps found in the home network, matched by serial number.",
+        "data": {
+          "host": "Device",
+          "name": "Device name"
+        }
+      },
+      "discovery_confirm": {
+        "title": "Reef Flare found",
+        "description": "A Reef Flare with serial number {serial} answers at {host}. It is matched by serial number, the address follows automatically if it changes.",
+        "data": {
+          "name": "Device name"
+        }
+      },
+      "flare_none": {
+        "title": "No Reef Flare found",
+        "description": "No new Reef Flare answered in the home network.",
+        "menu_options": {
+          "flare": "Search again",
+          "flare_manual": "Enter the address"
+        }
+      },
+      "flare_manual": {
+        "title": "Add Reef Flare by address",
+        "description": "IP address or name of the light in the home network.",
         "data": {
           "host": "IP address",
           "name": "Device name"
         }
       },
-      "ato": {
-        "title": "Add Dosing Pump ATO",
-        "description": "The ATO connects to this Home Assistant on its own. api.reeffactory.com must point to this server in DNS.",
+      "ato_none": {
+        "title": "No ATO connected",
+        "description": "No Dosing Pump ATO connected to this Home Assistant within two minutes. Check that api.reeffactory.com points to this server in DNS and unplug the ATO briefly.",
+        "menu_options": {
+          "ato": "Wait again",
+          "ato_manual": "Enter the serial number"
+        }
+      },
+      "ato_confirm": {
+        "title": "Dosing Pump ATO found",
+        "description": "An ATO with serial number {serial} has connected.",
+        "data": {
+          "name": "Device name"
+        }
+      },
+      "ato_manual": {
+        "title": "Add Dosing Pump ATO by serial number",
+        "description": "After setup the ATO must connect to this Home Assistant (DNS: api.reeffactory.com to this server).",
         "data": {
           "serial": "Serial number",
           "name": "Device name"
@@ -27,13 +69,17 @@
       }
     },
     "error": {
-      "cannot_connect": "Cannot connect to the device",
-      "unsupported": "Not a supported Reef Flare",
-      "invalid_serial": "Not a valid ATO serial number (starts with RFDA)"
+      "invalid_serial": "Not a valid ATO serial number (starts with RFDA)",
+      "cannot_connect": "No Reef Flare answers at this address"
     },
     "abort": {
       "already_configured": "Already configured",
-      "single_ato": "Only one ATO can be set up"
+      "single_ato": "Only one ATO can be set up",
+      "port_busy": "Ports 442/444 are in use on this server"
+    },
+    "flow_title": "Reef Flare ({serial})",
+    "progress": {
+      "ato_search": "Waiting for the ATO (up to two minutes) …"
     }
   }
 }

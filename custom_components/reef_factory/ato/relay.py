@@ -38,8 +38,10 @@ MessageCallback = Callable[[str, str, str, bytes], None]
 class _Tap:
     """Liest eine Richtung einer WebSocket-Verbindung mit."""
 
-    def __init__(self, direction: str, shared: dict, on_message: MessageCallback | None) -> None:
+    def __init__(self, direction: str, shared: dict, on_message: MessageCallback | None,
+                 on_serial: Callable[[str], None] | None = None) -> None:
         self.direction, self.shared, self.on_message = direction, shared, on_message
+        self.on_serial = on_serial
         self.buf = bytearray()
         self.message = bytearray()
         self.compressed = False
@@ -119,6 +121,11 @@ class _Tap:
 
     def _deliver(self, data: bytes) -> None:
         message = split_message(data)
+        if message is not None and self.on_serial is not None:
+            try:
+                self.on_serial(message[0])  # nur die Seriennummer, nie der Inhalt
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Auswertung der Seriennummer fehlgeschlagen")
         if message is None or message[1:3] not in WANTED:
             return
         try:
@@ -246,7 +253,9 @@ class AtoRelay:
     def __init__(self, server_ctx: ssl.SSLContext, upstream_ctx: ssl.SSLContext,
                  on_message: MessageCallback, on_state: Callable[[bool], None], *,
                  dns: str = "1.1.1.1", upstream_ip: str | None = None,
-                 upstream_ports: dict[int, int] | None = None) -> None:
+                 upstream_ports: dict[int, int] | None = None,
+                 on_serial: Callable[[str], None] | None = None) -> None:
+        self.on_serial = on_serial
         self.server_ctx, self.upstream_ctx = server_ctx, upstream_ctx
         self.on_message, self.on_state = on_message, on_state
         self.dns, self.upstream_ip = dns, upstream_ip
@@ -346,7 +355,7 @@ class AtoRelay:
                 announced = True
                 self._state(True)
             shared: dict = {}
-            taps = (_Tap("device", shared, self.on_message), _Tap("cloud", shared, None)) if decode else (None, None)
+            taps = (_Tap("device", shared, self.on_message, self.on_serial), _Tap("cloud", shared, None)) if decode else (None, None)
 
             async def pipe(source, target, tap) -> None:
                 while data := await source.read(65536):

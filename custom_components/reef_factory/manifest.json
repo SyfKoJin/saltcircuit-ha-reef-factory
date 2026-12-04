@@ -1,12 +1,17 @@
 {
   "domain": "reef_factory",
   "name": "Reef Factory (inoffiziell)",
-  "codeowners": ["@SyfKoJin"],
+  "codeowners": [
+    "@SyfKoJin"
+  ],
   "config_flow": true,
   "documentation": "https://github.com/SyfKoJin/saltcircuit-ha-reef-factory",
   "issue_tracker": "https://github.com/SyfKoJin/saltcircuit-ha-reef-factory/issues",
   "integration_type": "hub",
   "iot_class": "local_push",
   "requirements": [],
-  "version": "0.3.0"
+  "version": "0.5.0",
+  "dependencies": [
+    "network"
+  ]
 }

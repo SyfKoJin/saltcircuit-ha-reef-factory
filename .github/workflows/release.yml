@@ -1,0 +1,53 @@
+name: Release
+
+# Beim Push auf main wird die Version aus manifest.json gelesen.
+# Gibt es dazu noch keinen Tag, entsteht automatisch ein Release "v<Version>"
+# mit dem passenden Abschnitt aus CHANGELOG.md als Beschreibung.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "custom_components/**"
+      - "CHANGELOG.md"
+      - "hacs.json"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version lesen
+        id: version
+        run: |
+          version=$(jq -r '.version' custom_components/reef_factory/manifest.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Hinweise aus CHANGELOG.md holen
+        if: steps.version.outputs.exists == 'false'
+        run: |
+          awk -v v="${{ steps.version.outputs.version }}" '
+            $0 ~ "^## " v "$" {found=1; next}
+            /^## / && found {exit}
+            found {print}
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "Version ${{ steps.version.outputs.version }}" > notes.md
+
+      - name: Release erstellen
+        if: steps.version.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.version.outputs.version }}" \
+            --target "${{ github.sha }}" \
+            --title "v${{ steps.version.outputs.version }}" \
+            --notes-file notes.md
