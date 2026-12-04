@@ -1,13 +1,13 @@
 # Änderungen
 
 ## 0.9.3
-- Korrektur zu 0.9.2: Die Statusabfrage nach einer Handdosierung hat die fehlende Menge nicht verursacht und kommt wieder 1 Sekunde nach dem Befehl. Die ATO selbst meldet bei einer Handdosierung etwa 0,85 mL weniger als eingestellt (beobachtet: 10 mL → 9,15 mL, 1 mL → 0,146 mL, auch wenn Home Assistant erst nach dem Ende abfragt). „Heute nachgefüllt“ und „Letzte Nachfüllmenge“ zeigen den Wert, den die ATO zählt.
+- Korrektur zu 0.9.2: Die Statusabfrage nach einer Handdosierung kommt wieder 1 Sekunde nach dem Befehl. Die verzögerte Abfrage änderte nichts an der gemeldeten Menge, die ATO zählt sie selbst (sie hängt von der Kalibrierung ab).
 
 ## 0.9.2
 - Neu: Binärsensor „Wasserstand hoch“ (die App meldet „Hoher Wasserstand entdeckt. Beide Level-Sensoren sind unter dem Wasserstand“). Bestätigt: Wasserstand 1 = über dem oberen Sensor.
 - Neu: Ereignis „Meldung“ für ATO-Meldungen, die die Integration noch nicht kennt (z. B. „Maximale Nachfüllzeit überschritten“). Es trägt `topic`, `subtopic` und `data` der Rohmeldung (Zugangs- und WLAN-Daten werden nie weitergegeben) und schreibt eine Warnung ins Log. So wird erkennbar, wie die ATO solche Warnungen sendet.
 - Die letzten Werte der ATO bleiben nach einem Neustart von Home Assistant erhalten und stehen sofort wieder da (die ATO meldet sich sonst oft erst, wenn die App sie abfragt). Befehle gehen weiterhin erst, wenn die ATO verbunden ist.
-- Handdosierung: Die Statusabfrage kam erst nach der gemeldeten Menge (in 0.9.3 zurückgenommen, siehe dort).
+- Handdosierung: Die Statusabfrage kam erst nach der gemeldeten Menge (in 0.9.3 zurückgenommen).
 
 ## 0.9.1
 - Fehler behoben: Schickt die ATO nur einen Teil des Status (z. B. nach dem Genauigkeitstest), blieb das Kalibrierdatum nicht erhalten und „Kalibrierung fällig“ sprang fälschlich an.
