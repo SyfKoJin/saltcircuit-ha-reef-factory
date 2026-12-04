@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.6.0
+- Dosing Pump ATO: Eingebauter Mini-DNS-Server (Port 53), der nur `api.reeffactory.com` auf Home Assistant umleitet und alles andere weiterreicht. Ist Port 53 belegt (z. B. AdGuard-Add-on), gibt es eine Reparaturmeldung mit der Anleitung für die DNS-Umschreibung.
+- Während der ATO-Suche läuft der Mini-DNS ebenfalls.
+
 ## 0.5.2
 - Mehr Protokollmeldungen (Debug): Suche nach Lampen, Adresswechsel, Verbindungen und Meldungstypen der ATO (nie Inhalte oder Zugangsdaten). Der Schalter „Debug-Protokollierung aktivieren“ auf der Integrationsseite greift jetzt sicher (`loggers` im Manifest).
 
