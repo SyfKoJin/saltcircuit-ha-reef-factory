@@ -403,7 +403,7 @@ async def test_commands_need_a_connected_device(hass, simulation):
         await entry.runtime_data.async_command("settings", {"lighting": 1})
 
 
-async def test_messages_high_water_dose_status_and_restore(hass, simulation):
+async def test_messages_high_water_and_restore(hass, simulation):
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_TYPE: TYPE_ATO, CONF_SERIAL: SERIAL}, unique_id=SERIAL)
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -441,15 +441,14 @@ async def test_messages_high_water_dose_status_and_restore(hass, simulation):
     assert event.state != first and event.attributes["data"] == {"alarm": {"maxFill": 1}}
     assert "SECRET" not in repr([s.attributes for s in hass.states.async_all()])
 
-    # Handdosierung: die Statusabfrage kommt erst nach der gemeldeten Menge, nicht schon nach einer Sekunde
+    # Handdosierung: nach dem Befehl fragt Home Assistant den Status ab
     await hass.services.async_call("button", "press", {"entity_id": "button.aquarium_ato_manuell_dosieren"},
                                    blocking=True)
     await read_command(reader, "manual")
-    with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(read_get(reader), 1.6)
+    assert await asyncio.wait_for(read_get(reader), 3) == "J42"
     writer.write(ws(message("dpLog", "dose", b'{"value":100000}\x00')))
     await writer.drain()
-    assert await asyncio.wait_for(read_get(reader), 3) == "J42"
+    await settle(hass)
 
     # Neustart: die letzten Werte stehen sofort wieder da, Bedienelemente erst bei Verbindung
     await entry.runtime_data._store.async_save(entry.runtime_data._data_to_save())

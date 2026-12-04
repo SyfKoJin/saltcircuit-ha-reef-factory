@@ -17,4 +17,4 @@ class AtoDoseButton(AtoControl, ButtonEntity):
         except ValueError as err:
             raise ServiceValidationError(
                 f"Menge außerhalb von {pr.MIN_MANUAL_ML} bis {pr.MAX_MANUAL_ML} ml") from err
-        await self.coordinator.async_command("manual", payload, after_dose=True)
+        await self.coordinator.async_command("manual", payload)

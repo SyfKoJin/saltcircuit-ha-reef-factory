@@ -25,7 +25,6 @@ _LOGGER = logging.getLogger(__name__)
 ISSUE_DNS = "dns_port_busy"
 STORE_VERSION = 1
 SAVE_DELAY = 120  # Sekunden: gesammelt speichern, damit der Speicher nicht ständig beschrieben wird
-DOSE_STATUS_TIMEOUT = 90  # Sekunden: so lange wird nach einer Handdosierung auf das Ende gewartet
 # Werte, die nach einem Neustart sofort wieder angezeigt werden, bis die ATO sich meldet
 KEPT = ("water_level", "today_ml", "remaining_ml", "fill_percent", "mode", "delay", "max_refill", "lighting",
         "container_status", "container_reminder_days", "calib_state", "calib_coeff", "calib_reminder_days",
@@ -67,32 +66,18 @@ class AtoCoordinator(DataUpdateCoordinator[dict]):
         self.dose_ml = 10.0  # Menge für "Manuell dosieren" (Eingabefeld)
         self._timers: list = []
         self._store = Store(hass, STORE_VERSION, f"{DOMAIN}_ato_{serial}")
-        self._status_after_dose = None  # wartet nach einer Handdosierung auf das Ende, dann Status abfragen
 
-    async def async_command(self, subtopic: str, payload: dict, *, after_dose: bool = False) -> None:
-        """Befehl `dpSet/<subtopic>` an die ATO; danach wird der Status neu abgefragt.
-
-        Bei einer Handdosierung (`after_dose`) kommt die Abfrage erst, wenn die ATO die Menge gemeldet hat:
-        sonst fehlt der Teil, der in der ersten Sekunde gefördert wurde, in der Zählung der ATO."""
+    async def async_command(self, subtopic: str, payload: dict) -> None:
+        """Befehl `dpSet/<subtopic>` an die ATO; danach wird der Status neu abgefragt."""
         if (self.relay is None or not self.data.get("connected")
                 or not await self.relay.send(self.serial, "dpSet", subtopic, payload)):
             raise HomeAssistantError(
                 "Die Dosing Pump ATO ist gerade nicht erreichbar. Befehle gehen erst, wenn sie verbunden ist "
                 "und die Cloud sich bei ihr angemeldet hat (nach einem Neustart bis zu 2 Minuten)."
             )
-        if after_dose:
-            self._cancel_dose_wait()
-            self._status_after_dose = async_call_later(self.hass, DOSE_STATUS_TIMEOUT, self._ask_status)
-        else:
-            self._timers.append(async_call_later(self.hass, 1.0, self._ask_status))
-
-    def _cancel_dose_wait(self) -> None:
-        if self._status_after_dose is not None:
-            self._status_after_dose()
-            self._status_after_dose = None
+        self._timers.append(async_call_later(self.hass, 1.0, self._ask_status))
 
     async def _ask_status(self, _now) -> None:
-        self._status_after_dose = None
         if self.relay is not None:
             await self.relay.send(self.serial, "dpGet", "all", None)
 
@@ -141,7 +126,6 @@ class AtoCoordinator(DataUpdateCoordinator[dict]):
         for cancel in self._timers:
             cancel()
         self._timers.clear()
-        self._cancel_dose_wait()
         if self.dns is not None:
             self.dns.stop()
             self.dns = None
@@ -175,9 +159,6 @@ class AtoCoordinator(DataUpdateCoordinator[dict]):
             if (amount := pr.decode_dose(blob)) is not None:
                 self._publish({"last_dose_ml": amount, "last_dose": now})
                 self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
-                if self._status_after_dose is not None:  # Handdosierung beendet: jetzt Status abfragen
-                    self._cancel_dose_wait()
-                    self._timers.append(async_call_later(self.hass, 1.0, self._ask_status))
         else:
             data = pr.describe_data(blob)
             _LOGGER.warning("Unbekannte Meldung der ATO %s/%s: %s", topic, subtopic, data)
