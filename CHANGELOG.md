@@ -1,5 +1,8 @@
 # Änderungen
 
+## 0.5.1
+- Salt-Circuit-Icon für die Integration (ab Home Assistant 2026.3 sichtbar in Geräte & Dienste und HACS).
+
 ## 0.5.0
 - Reef Flare wird über die Seriennummer zugeordnet; die IP-Adresse wird nur als zuletzt bekannter Wert gespeichert und automatisch nachgeführt, wenn die Lampe unter einer neuen Adresse antwortet.
 - Reef Flare hinzufügen: kein Feld für die IP-Adresse mehr, es werden nur im Heimnetz gefundene Lampen zur Auswahl angezeigt.
