@@ -1,0 +1,39 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Reef Factory",
+        "description": "Which device do you want to add?",
+        "menu_options": {
+          "flare": "Reef Flare (light)",
+          "ato": "Dosing Pump ATO"
+        }
+      },
+      "flare": {
+        "title": "Add Reef Flare",
+        "description": "The light is polled over your home network using its IP address.",
+        "data": {
+          "host": "IP address",
+          "name": "Device name"
+        }
+      },
+      "ato": {
+        "title": "Add Dosing Pump ATO",
+        "description": "The ATO connects to this Home Assistant on its own. api.reeffactory.com must point to this server in DNS.",
+        "data": {
+          "serial": "Serial number",
+          "name": "Device name"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect to the device",
+      "unsupported": "Not a supported Reef Flare",
+      "invalid_serial": "Not a valid ATO serial number (starts with RFDA)"
+    },
+    "abort": {
+      "already_configured": "Already configured",
+      "single_ato": "Only one ATO can be set up"
+    }
+  }
+}

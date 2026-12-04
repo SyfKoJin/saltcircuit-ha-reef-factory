@@ -1,0 +1,185 @@
+"""Die ATO-Integration in einem echten Home Assistant, mit simulierter Cloud und simulierter ATO.
+
+Ausführen (braucht pytest-homeassistant-custom-component): `pytest` im Hauptordner.
+"""
+import asyncio
+import os
+import socket
+import ssl
+
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.reef_factory.ato import coordinator as coordinator_module
+from custom_components.reef_factory.ato import relay as rl
+from custom_components.reef_factory.const import CONF_SERIAL, CONF_TYPE, DOMAIN, TYPE_ATO
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.data_entry_flow import FlowResultType
+
+SERIAL = "RFDA010000000000"
+REPORT = (b'{"waterLevel":0,"todayDosed":42268139,"container":{"status":1,"capacity":160000000,'
+          b'"value":60998},"history":[{"d":"2026-12-01","v":42268139},{"d":"2026-11-30","v":31395438}]}\x00')
+DOSE = b'{"value": 123456}\x00'
+REQUEST = b"GET /hardware32 HTTP/1.1\r\nHost: api.reeffactory.com\r\n\r\n"
+RESPONSE = b"HTTP/1.1 101 Switching Protocols\r\n\r\n"
+
+
+def ws(payload: bytes) -> bytes:
+    mask = os.urandom(4)
+    head = bytes([0x82, 0x80 | 126]) + len(payload).to_bytes(2, "big")
+    return head + mask + bytes(c ^ mask[i & 3] for i, c in enumerate(payload))
+
+
+def message(topic: str, sub: str, data: bytes, serial: str = SERIAL) -> bytes:
+    return b"\x00".join((serial.encode(), topic.encode(), sub.encode(), b"", data))
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@pytest.fixture
+async def simulation(socket_enabled, tmp_path):
+    """Falsche Cloud und ein Vermittler, der nur auf einem freien Testport lauscht."""
+    cert, key = rl.ensure_certificate(str(tmp_path))
+    server_ctx = rl.server_context(cert, key)
+
+    async def cloud(reader, writer):
+        await reader.readexactly(len(REQUEST))
+        writer.write(RESPONSE)
+        await writer.drain()
+        try:
+            await reader.read()
+        finally:
+            writer.close()
+
+    cloud_server = await asyncio.start_server(cloud, "127.0.0.1", 0, ssl=server_ctx)
+    cloud_port = cloud_server.sockets[0].getsockname()[1]
+    device_port = free_port()
+
+    class TestRelay(rl.AtoRelay):
+        def __init__(self, server, upstream, on_message, on_state):
+            super().__init__(server, ssl.create_default_context(cafile=cert), on_message, on_state,
+                             upstream_ip="127.0.0.1", upstream_ports={444: cloud_port})
+
+        async def start(self, host="127.0.0.1", ports=None):
+            return await super().start(host, {444: device_port})
+
+    original = coordinator_module.AtoRelay
+    coordinator_module.AtoRelay = TestRelay
+    device_ctx = ssl.create_default_context()  # die ATO prüft das Zertifikat nicht
+    device_ctx.check_hostname = False
+    device_ctx.verify_mode = ssl.CERT_NONE
+    yield {"port": device_port, "client_ctx": device_ctx}
+    coordinator_module.AtoRelay = original
+    cloud_server.close()
+
+
+async def connect_device(sim):
+    reader, writer = await asyncio.open_connection(
+        "127.0.0.1", sim["port"], ssl=sim["client_ctx"], server_hostname=rl.CLOUD_HOST)
+    writer.write(REQUEST)
+    await reader.readexactly(len(RESPONSE))
+    return reader, writer
+
+
+async def settle(hass):
+    await asyncio.sleep(0.3)
+    await hass.async_block_till_done()
+
+
+async def test_setup_values_and_unload(hass, simulation):
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_TYPE: TYPE_ATO, CONF_SERIAL: SERIAL}, unique_id=SERIAL)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # vor der ersten Meldung: nicht verbunden, Werte nicht verfügbar
+    assert hass.states.get("binary_sensor.aquarium_ato_verbindung").state == "off"
+    assert hass.states.get("sensor.aquarium_ato_heute_nachgefullt").state == "unavailable"
+
+    reader, writer = await connect_device(simulation)
+    await settle(hass)
+    assert hass.states.get("binary_sensor.aquarium_ato_verbindung").state == "on"
+
+    writer.write(ws(message("geConnect", "login", b'{"token":"SECRETTOKEN"}\x00')))
+    writer.write(ws(message("dpReport", "all", REPORT)))
+    writer.write(ws(message("dpLog", "dose", DOSE)))
+    await writer.drain()
+    await settle(hass)
+
+    today = hass.states.get("sensor.aquarium_ato_heute_nachgefullt")
+    assert today.state == "4226.81"
+    assert today.attributes["unit_of_measurement"] == "mL"
+    assert today.attributes["verlauf_30_tage"][1] == {"date": "2026-11-30", "ml": 3139.54}
+    assert hass.states.get("sensor.aquarium_ato_restmenge_laut_zahler").state == "6.1"
+    assert hass.states.get("sensor.aquarium_ato_fullstand_laut_zahler").state == "0.04"
+    assert hass.states.get("sensor.aquarium_ato_letzte_nachfullmenge").state == "12.35"
+    assert hass.states.get("sensor.aquarium_ato_wasserstandsmeldung").state == "0"
+    for name in ("letzte_nachfullung", "letzte_meldung"):
+        assert hass.states.get(f"sensor.aquarium_ato_{name}").state not in ("unknown", "unavailable")
+    assert "SECRETTOKEN" not in repr([state.attributes for state in hass.states.async_all()])
+
+    writer.close()
+    await settle(hass)
+    assert hass.states.get("binary_sensor.aquarium_ato_verbindung").state == "off"
+    # die letzten Werte bleiben stehen
+    assert hass.states.get("sensor.aquarium_ato_heute_nachgefullt").state == "4226.81"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    with pytest.raises(OSError):
+        await asyncio.open_connection("127.0.0.1", simulation["port"])
+
+
+async def test_other_device_is_ignored(hass, simulation):
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_TYPE: TYPE_ATO, CONF_SERIAL: SERIAL}, unique_id=SERIAL)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    reader, writer = await connect_device(simulation)
+    writer.write(ws(message("dpReport", "all", REPORT, serial="RFDA999999999999")))
+    await writer.drain()
+    await settle(hass)
+    assert hass.states.get("sensor.aquarium_ato_heute_nachgefullt").state == "unavailable" \
+        or hass.states.get("sensor.aquarium_ato_heute_nachgefullt").state == "unknown"
+    writer.close()
+    await settle(hass)
+
+
+async def test_busy_port_retries_later(hass, socket_enabled):
+    class Busy(rl.AtoRelay):
+        def __init__(self, *args):
+            super().__init__(*args)
+
+        async def start(self, host="127.0.0.1", ports=None):
+            raise OSError(98, "address already in use")
+
+    original = coordinator_module.AtoRelay
+    coordinator_module.AtoRelay = Busy
+    try:
+        entry = MockConfigEntry(domain=DOMAIN, data={CONF_TYPE: TYPE_ATO, CONF_SERIAL: SERIAL}, unique_id=SERIAL)
+        entry.add_to_hass(hass)
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.state.name == "SETUP_RETRY"
+    finally:
+        coordinator_module.AtoRelay = original
+
+
+async def test_config_flow(hass):
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["flare", "ato"]
+    form = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "ato"})
+    assert form["type"] is FlowResultType.FORM
+    bad = await hass.config_entries.flow.async_configure(form["flow_id"], {CONF_SERIAL: "RFRFS123"})
+    assert bad["errors"] == {"base": "invalid_serial"}
+    ok = await hass.config_entries.flow.async_configure(form["flow_id"], {CONF_SERIAL: " rfda000000000001 "})
+    assert ok["type"] is FlowResultType.CREATE_ENTRY
+    assert ok["data"] == {CONF_TYPE: TYPE_ATO, CONF_SERIAL: "RFDA000000000001", "name": "Aquarium_ATO"}
+    assert ok["title"] == "Aquarium_ATO"
+    again = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    second = await hass.config_entries.flow.async_configure(again["flow_id"], {"next_step_id": "ato"})
+    assert second["type"] is FlowResultType.ABORT
+    assert second["reason"] == "single_ato"
