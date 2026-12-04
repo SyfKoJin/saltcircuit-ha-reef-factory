@@ -240,3 +240,34 @@ async def test_flow_port_busy(hass):
     # der Dialog wurde automatisch beendet, es bleibt kein offener Vorgang
     assert hass.config_entries.flow.async_progress() == []
     assert hass.config_entries.async_entries(DOMAIN) == []
+
+
+async def test_busy_dns_port_creates_repair_issue(hass, simulation):
+    from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.reef_factory.ato import dns
+
+    async def busy(self, host="0.0.0.0", port=53):
+        raise OSError(98, "address in use")
+
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_TYPE: TYPE_ATO, CONF_SERIAL: SERIAL}, unique_id=SERIAL)
+    entry.add_to_hass(hass)
+    with patch.object(dns.DnsHelper, "start", busy):
+        assert await hass.config_entries.async_setup(entry.entry_id)  # alles andere läuft weiter
+        await hass.async_block_till_done()
+        issue = ir.async_get(hass).async_get_issue(DOMAIN, "dns_port_busy")
+        assert issue is not None and issue.translation_placeholders["address"]
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "dns_port_busy") is None
+
+
+async def test_dns_helper_runs_with_entry(hass, simulation):
+    from homeassistant.helpers import issue_registry as ir
+
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_TYPE: TYPE_ATO, CONF_SERIAL: SERIAL}, unique_id=SERIAL)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.dns is not None
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "dns_port_busy") is None
+    assert await hass.config_entries.async_unload(entry.entry_id)

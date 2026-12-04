@@ -8,11 +8,37 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
+from homeassistant.components import network
+from homeassistant.helpers import issue_registry as ir
+
 from . import protocol as pr
+from .dns import DnsHelper
 from ..const import DOMAIN
 from .relay import AtoRelay, ensure_certificate, server_context
 
 _LOGGER = logging.getLogger(__name__)
+
+ISSUE_DNS = "dns_port_busy"
+
+
+async def start_dns(hass: HomeAssistant, owner, report: bool = True) -> None:
+    """Mini-DNS starten, damit die ATO den Vermittler findet; ist Port 53 belegt, gibt es eine Reparaturmeldung."""
+    address = await network.async_get_source_ip(hass)
+    helper = DnsHelper(address)
+    try:
+        await helper.start()
+    except OSError as err:
+        _LOGGER.warning("Mini-DNS nicht gestartet (Port 53: %s): api.reeffactory.com muss dann im vorhandenen "
+                        "DNS-Server auf %s zeigen", err, address)
+        if report:
+            ir.async_create_issue(
+                hass, DOMAIN, ISSUE_DNS, is_fixable=False, severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_DNS, translation_placeholders={"address": address})
+        return
+    if report:
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_DNS)
+    owner.dns = helper
+    _LOGGER.info("Mini-DNS lauscht auf Port 53 und leitet %s auf %s", helper.name, address)
 
 
 class AtoCoordinator(DataUpdateCoordinator[dict]):
@@ -23,6 +49,7 @@ class AtoCoordinator(DataUpdateCoordinator[dict]):
         self.data = {"connected": False}
         self.last_update_success = False  # Werte sind erst nach der ersten Meldung gültig
         self.relay: AtoRelay | None = None
+        self.dns: DnsHelper | None = None
         self._warned_serial = False
 
     async def async_start(self) -> None:
@@ -34,8 +61,13 @@ class AtoCoordinator(DataUpdateCoordinator[dict]):
         self.relay = AtoRelay(server_ctx, upstream_ctx, self._on_message, self._on_state)
         ports = await self.relay.start()
         _LOGGER.info("Vermittler für die Dosing Pump ATO lauscht auf den Ports %s", ports)
+        await start_dns(self.hass, self)
 
     def stop(self) -> None:
+        if self.dns is not None:
+            self.dns.stop()
+            self.dns = None
+        ir.async_delete_issue(self.hass, DOMAIN, ISSUE_DNS)
         if self.relay is not None:
             self.relay.stop()
             self.relay = None

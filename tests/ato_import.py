@@ -14,3 +14,4 @@ if PACKAGE not in sys.modules:
 
 protocol = importlib.import_module(f"{PACKAGE}.protocol")
 relay = importlib.import_module(f"{PACKAGE}.relay")
+dns = importlib.import_module(f"{PACKAGE}.dns")

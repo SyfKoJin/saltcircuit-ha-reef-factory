@@ -1,5 +1,8 @@
 # Änderungen
 
+## 0.5.2
+- Mehr Protokollmeldungen (Debug): Suche nach Lampen, Adresswechsel, Verbindungen und Meldungstypen der ATO (nie Inhalte oder Zugangsdaten). Der Schalter „Debug-Protokollierung aktivieren“ auf der Integrationsseite greift jetzt sicher (`loggers` im Manifest).
+
 ## 0.5.1
 - Salt-Circuit-Icon für die Integration (ab Home Assistant 2026.3 sichtbar in Geräte & Dienste und HACS).
 

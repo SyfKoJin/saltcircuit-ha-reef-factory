@@ -37,3 +37,6 @@ Lizenz: MIT. Protokollwissen zur Lampe teils aus dem Projekt reef-factory-local 
 
 ## Releases
 Beim Push auf `main` legt eine GitHub Action automatisch das Release `v<Version>` an, wenn es diese Version noch nicht gibt. Die Version steht in `custom_components/reef_factory/manifest.json`, die Beschreibung kommt aus dem passenden Abschnitt in `CHANGELOG.md`. Für eine neue Version also beide Dateien anpassen.
+
+## Protokoll
+Bei Problemen auf der Integrationsseite „Debug-Protokollierung aktivieren“ wählen, Fehler nachstellen und wieder deaktivieren; Home Assistant lädt dann das Protokoll als Datei herunter. Dauerhaft: in der `configuration.yaml` unter `logger:` `custom_components.reef_factory: debug` setzen. Im Protokoll stehen nur Seriennummern, Adressen und Meldungstypen, nie Zugangsdaten oder WLAN-Daten.
