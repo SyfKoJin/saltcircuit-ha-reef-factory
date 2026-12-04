@@ -47,6 +47,30 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
+class DebugLogTest(unittest.TestCase):
+    """Debug-Log: Inhalt wird gezeigt, Zugangs- und WLAN-Daten bleiben draußen."""
+
+    def test_describe_hides_credentials(self):
+        text = pr.describe("dpReport", "all", b'{"waterLevel":-1,"settings":{"ssid":"SECRETSSID","mode":1}}\x00')
+        self.assertIn('"waterLevel":-1', text)
+        self.assertIn('"mode":1', text)
+        self.assertNotIn("SECRETSSID", text)
+        for topic, sub, data in (("geConnect", "login", LOGIN), ("geReport", "wifi", OTHER)):
+            self.assertNotIn("SECRET", pr.describe(topic, sub, data))
+        self.assertIn("kein JSON", pr.describe("x", "y", b"abc"))
+
+    def test_cloud_direction_is_logged_at_debug(self):
+        tap = rl._Tap("cloud", {}, None)
+        tap.http_done = True
+        command = frame("dpSet", "dose", b'{"value":10000,"password":"SECRETPW"}\x00')
+        with self.assertLogs(rl._LOGGER, "DEBUG") as logs:
+            tap.feed(ws(command, False))
+        text = "\n".join(logs.output)
+        self.assertIn("dpSet/dose", text)
+        self.assertIn('"value":10000', text)
+        self.assertNotIn("SECRETPW", text)
+
+
 class RelayTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()

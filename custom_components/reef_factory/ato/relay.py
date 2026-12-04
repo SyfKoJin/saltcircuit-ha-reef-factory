@@ -79,8 +79,8 @@ class _Tap:
             self.buf += data
             if not self.http_done and not self._http():
                 return
-            if self.on_message is None:  # nur der Kopf der Cloud-Antwort ist interessant
-                self.buf.clear()
+            if self.on_message is None and not _LOGGER.isEnabledFor(logging.DEBUG):
+                self.buf.clear()  # ohne Debug-Log ist nur der Kopf der Cloud-Antwort interessant
                 return
             while self._frame():
                 pass
@@ -145,8 +145,11 @@ class _Tap:
     def _deliver(self, data: bytes) -> None:
         message = split_message(data)
         if message is not None:
-            # nur Seriennummer und Meldungstyp, nie der Inhalt
-            _LOGGER.debug("ATO-Meldung %s von %s: %s/%s", self.direction, message[0], message[1], message[2])
+            # Debug-Log: Meldungstyp und Inhalt (Zugangs- und WLAN-Daten werden geschwärzt)
+            _LOGGER.debug("ATO-Meldung %s %s: %s/%s %s", self.direction, message[0], message[1], message[2],
+                          pr.describe(message[1], message[2], message[3]))
+        if self.on_message is None:
+            return
         if message is not None and self.on_serial is not None:
             try:
                 self.on_serial(message[0])  # nur die Seriennummer, nie der Inhalt

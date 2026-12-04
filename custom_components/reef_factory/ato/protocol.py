@@ -8,6 +8,7 @@ Schreibbefehle gibt es nicht. Nachrichten baut dieses Modul nur für den Notbetr
 from __future__ import annotations
 
 import json
+import re
 
 ATO_PREFIX = "RFDA"
 UNITS_PER_ML = 10000
@@ -104,3 +105,28 @@ def decode_dose(blob: bytes) -> float | None:
     """Menge in ml aus `dpLog/dose`."""
     data = _json(blob)
     return None if data is None else _ml(data.get("value"))
+
+
+# --- Protokoll für die Fehlersuche (nur im Debug-Log) --------------------------------------
+_HIDDEN_SUBTOPICS = frozenset({"login", "wifi", "network", "ota", "token", "mqtt"})
+_HIDDEN_KEY = re.compile(r"pass|pwd|token|secret|ssid|auth|mail|user|key|cert|url|host|mac|ip$|login", re.I)
+DESCRIBE_LIMIT = 1500
+
+
+def _hide(value):
+    if isinstance(value, dict):
+        return {k: ("***" if _HIDDEN_KEY.search(str(k)) else _hide(v)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_hide(v) for v in value[:60]]
+    return value
+
+
+def describe(topic: str, subtopic: str, blob: bytes) -> str:
+    """Inhalt einer Meldung als Text fürs Debug-Log; Zugangs- und WLAN-Daten werden nie ausgegeben."""
+    if subtopic.lower() in _HIDDEN_SUBTOPICS or topic.lower().startswith("geconnect"):
+        return f"<{len(blob)} Bytes, nicht protokolliert>"
+    data = _json(blob)
+    if data is None:
+        return f"<{len(blob)} Bytes, kein JSON>"
+    text = json.dumps(_hide(data), ensure_ascii=False, separators=(",", ":"))
+    return text if len(text) <= DESCRIBE_LIMIT else text[:DESCRIBE_LIMIT] + "…"

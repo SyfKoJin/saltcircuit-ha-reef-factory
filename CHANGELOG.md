@@ -1,5 +1,8 @@
 # Änderungen
 
+## 0.8.0
+- Lernmodus für die Dosing Pump ATO (nur im Debug-Log): Das Protokoll zeigt jetzt auch die Befehle der Cloud/App an die ATO (z. B. manuelles Dosieren, Kalibrieren, LED, Ausschalten) und den kompletten Status der ATO. Zugangs-, WLAN- und Anmeldedaten werden geschwärzt oder gar nicht ausgegeben. Ohne Debug-Log ändert sich nichts.
+
 ## 0.7.0
 - Dosing Pump ATO: Notbetrieb ohne Cloud. Ist die Reef-Factory-Cloud nicht erreichbar, beantwortet Home Assistant die Anmeldung der ATO selbst und fragt den Status ab; alle 2 Minuten wird geprüft, ob die Cloud zurück ist.
 - Schutz: Die Seriennummer eines aktiven Geräts wird keiner anderen Adresse gegeben; Verbindungen ohne Meldung für 2 Minuten werden beendet.
