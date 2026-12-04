@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.9.2
+- Neu: Binärsensor „Wasserstand hoch“ (die App meldet „Hoher Wasserstand entdeckt. Beide Level-Sensoren sind unter dem Wasserstand“). Bestätigt: Wasserstand 1 = über dem oberen Sensor.
+- Neu: Ereignis „Meldung“ für ATO-Meldungen, die die Integration noch nicht kennt (z. B. „Maximale Nachfüllzeit überschritten“). Es trägt `topic`, `subtopic` und `data` der Rohmeldung (Zugangs- und WLAN-Daten werden nie weitergegeben) und schreibt eine Warnung ins Log. So wird erkennbar, wie die ATO solche Warnungen sendet.
+- Die letzten Werte der ATO bleiben nach einem Neustart von Home Assistant erhalten und stehen sofort wieder da (die ATO meldet sich sonst oft erst, wenn die App sie abfragt). Befehle gehen weiterhin erst, wenn die ATO verbunden ist.
+- Handdosierung: Die Statusabfrage kommt jetzt erst nach der gemeldeten Menge. Zuvor fehlte in „Heute nachgefüllt“ und „Letzte Nachfüllmenge“ der Teil aus der ersten Sekunde (ca. 0,85 mL).
+
 ## 0.9.1
 - Fehler behoben: Schickt die ATO nur einen Teil des Status (z. B. nach dem Genauigkeitstest), blieb das Kalibrierdatum nicht erhalten und „Kalibrierung fällig“ sprang fälschlich an.
 - Neu: Auswahl „Kalibrier-Erinnerung“ (1 Woche, 2 Wochen, 1 Monat, 3 Monate) und Sensor „Kalibrierstatus“ (bereit, Genauigkeitstest läuft / abgeschlossen).

@@ -24,7 +24,7 @@ import zlib
 from collections.abc import Callable
 
 from . import protocol as pr
-from .protocol import WANTED, split_message
+from .protocol import forwarded, split_message
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -174,7 +174,7 @@ class _Tap:
                 self.on_serial(message[0])  # nur die Seriennummer, nie der Inhalt
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Auswertung der Seriennummer fehlgeschlagen")
-        if message is None or message[1:3] not in WANTED:
+        if message is None or not forwarded(message[1], message[2]):
             return
         try:
             self.on_message(*message)
@@ -566,7 +566,7 @@ class AtoRelay:
                     writer.write(_ws_frame(2, pr.frame_time(serial, datetime.datetime.now())))
                     if poll is None:
                         poll = asyncio.create_task(self._poll(writer, serial, conn))
-                elif parsed[1:3] in WANTED:
+                elif forwarded(parsed[1], parsed[2]):
                     try:
                         self.on_message(*parsed)
                     except Exception:  # noqa: BLE001

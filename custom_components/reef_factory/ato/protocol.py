@@ -20,6 +20,17 @@ DOSE = ("dpLog", "dose")  # Menge einer einzelnen Nachfüllung
 # Nur diese Nachrichten verlassen den Vermittler. Alles andere (Zugangsdaten, WLAN, ...)
 # wird nur durchgereicht und nie gelesen.
 WANTED = frozenset({REPORT, DOSE})
+# Weitere Meldungen des Geräts (z. B. Warnungen wie "Maximale Nachfüllzeit überschritten") sind noch nicht
+# bekannt. Sie werden als Ereignis weitergegeben, damit ihr Aufbau erkennbar wird. Nie weitergegeben werden
+# Anmeldung und Zugangs-/WLAN-Daten (`geConnect`, "login", "wifi", ...).
+PRIVATE_SUBTOPICS = frozenset({"login", "wifi", "network", "ota", "token", "mqtt"})
+
+
+def forwarded(topic: str, subtopic: str) -> bool:
+    """Ob der Vermittler diese Meldung des Geräts an Home Assistant weitergibt."""
+    if (topic, subtopic) in WANTED:
+        return True
+    return topic.startswith("dp") and subtopic.lower() not in PRIVATE_SUBTOPICS
 
 
 def _frame(serial: str, topic: str, subtopic: str, joinid: str, data: bytes) -> bytes:
@@ -134,6 +145,9 @@ def _date(value) -> datetime.date | None:
 WATER_TEXT = {-1: "unter", 0: "ok", 1: "über"}
 
 
+REPORT_KEYS = frozenset({"waterLevel", "todayDosed", "settings", "container", "manual", "calibration", "history"})
+
+
 def decode_report(blob: bytes) -> dict | None:
     """Werte aus `dpReport/all`; fehlende Felder fehlen auch im Ergebnis."""
     data = _json(blob)
@@ -188,6 +202,8 @@ def decode_report(blob: bytes) -> dict | None:
             if isinstance(item, dict) and isinstance(item.get("d"), str)
         ]
         out["history"] = days
+    if extra := {k: v for k, v in data.items() if k not in REPORT_KEYS}:
+        out["unknown"] = _hide(extra)  # unbekannte Felder (z. B. eine Warnung) werden als Ereignis gemeldet
     return out
 
 
@@ -198,7 +214,7 @@ def decode_dose(blob: bytes) -> float | None:
 
 
 # --- Protokoll für die Fehlersuche (nur im Debug-Log) --------------------------------------
-_HIDDEN_SUBTOPICS = frozenset({"login", "wifi", "network", "ota", "token", "mqtt"})
+_HIDDEN_SUBTOPICS = PRIVATE_SUBTOPICS
 _HIDDEN_KEY = re.compile(r"pass|pwd|token|secret|ssid|auth|mail|user|key|cert|url|host|mac|ip$|login", re.I)
 DESCRIBE_LIMIT = 1500
 
@@ -209,6 +225,12 @@ def _hide(value):
     if isinstance(value, list):
         return [_hide(v) for v in value[:60]]
     return value
+
+
+def describe_data(blob: bytes):
+    """Inhalt einer Meldung für das Ereignis: JSON mit geschwärzten Zugangsdaten, sonst nur die Länge."""
+    data = _json(blob)
+    return f"<{len(blob)} Bytes, kein JSON>" if data is None else _hide(data)
 
 
 def describe(topic: str, subtopic: str, blob: bytes) -> str:

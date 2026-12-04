@@ -70,6 +70,17 @@ class ProtocolTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             pr.cmd_calib_reminder(5)
 
+    def test_forwarded_and_unknown_fields(self):
+        self.assertTrue(pr.forwarded("dpReport", "all") and pr.forwarded("dpLog", "dose"))
+        self.assertTrue(pr.forwarded("dpLog", "alarm") and pr.forwarded("dpAlarm", "refill"))
+        for private in (("geConnect", "login"), ("dpLog", "wifi"), ("dpSet", "token"), ("geSet", "time")):
+            self.assertFalse(pr.forwarded(*private))
+        values = pr.decode_report(b'{"waterLevel":1,"alarm":{"code":3,"token":"X"}}\x00')
+        self.assertEqual(values["unknown"], {"alarm": {"code": 3, "token": "***"}})
+        self.assertNotIn("unknown", pr.decode_report(b'{"waterLevel":1,"history":[]}\x00'))
+        self.assertEqual(pr.describe_data(b'{"ssid":"S","code":2}'), {"ssid": "***", "code": 2})
+        self.assertEqual(pr.describe_data(b"\x01\x02"), "<2 Bytes, kein JSON>")
+
     def test_split_and_wanted(self):
         serial, topic, sub, blob = pr.split_message(message("dpLog", "dose", b'{"value":1}'))
         self.assertEqual((serial, topic, sub, blob), ("RFDA000000000001", "dpLog", "dose", b'{"value":1}'))

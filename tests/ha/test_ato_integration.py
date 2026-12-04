@@ -401,3 +401,78 @@ async def test_commands_need_a_connected_device(hass, simulation):
     # Home Assistant überspringt nicht verfügbare Entitäten; direkt aufgerufen gibt es eine klare Fehlermeldung
     with pytest.raises(HomeAssistantError, match="nicht erreichbar"):
         await entry.runtime_data.async_command("settings", {"lighting": 1})
+
+
+async def test_messages_high_water_dose_status_and_restore(hass, simulation):
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_TYPE: TYPE_ATO, CONF_SERIAL: SERIAL}, unique_id=SERIAL)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    reader, writer = await connect_device(simulation)
+    state = hass.states.get
+
+    # Hoher Wasserstand: beide Sensoren unter Wasser (waterLevel 1)
+    writer.write(ws(message("dpReport", "all", FULL_REPORT)))
+    await writer.drain()
+    await settle(hass)
+    assert state("binary_sensor.aquarium_ato_wasserstand_hoch").state == "off"
+    writer.write(ws(message("dpReport", "all", FULL_REPORT.replace(b'"waterLevel":0', b'"waterLevel":1'))))
+    await writer.drain()
+    await settle(hass)
+    assert state("binary_sensor.aquarium_ato_wasserstand_hoch").state == "on"
+    assert state("sensor.aquarium_ato_wasserstand").state == "über"
+
+    # Unbekannte Meldungen und unbekannte Felder werden als Ereignis gemeldet, Zugangsdaten nie
+    event = state("event.aquarium_ato_meldung")
+    assert event.state == "unknown"
+    writer.write(ws(message("dpLog", "alarm", b'{"code":7,"token":"SECRETTOKEN"}\x00')))
+    writer.write(ws(message("dpLog", "wifi", b'{"ssid":"SECRETNET"}\x00')))
+    await writer.drain()
+    await settle(hass)
+    event = state("event.aquarium_ato_meldung")
+    assert event.state != "unknown"
+    assert event.attributes["event_type"] == "message"
+    assert (event.attributes["topic"], event.attributes["subtopic"]) == ("dpLog", "alarm")
+    assert event.attributes["data"] == {"code": 7, "token": "***"}
+    first = event.state
+    writer.write(ws(message("dpReport", "all", FULL_REPORT.replace(b'"history"', b'"alarm":{"maxFill":1},"history"'))))
+    await writer.drain()
+    await settle(hass)
+    event = state("event.aquarium_ato_meldung")
+    assert event.state != first and event.attributes["data"] == {"alarm": {"maxFill": 1}}
+    assert "SECRET" not in repr([s.attributes for s in hass.states.async_all()])
+
+    # Handdosierung: die Statusabfrage kommt erst nach der gemeldeten Menge, nicht schon nach einer Sekunde
+    await hass.services.async_call("button", "press", {"entity_id": "button.aquarium_ato_manuell_dosieren"},
+                                   blocking=True)
+    await read_command(reader, "manual")
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(read_get(reader), 1.6)
+    writer.write(ws(message("dpLog", "dose", b'{"value":100000}\x00')))
+    await writer.drain()
+    assert await asyncio.wait_for(read_get(reader), 3) == "J42"
+
+    # Neustart: die letzten Werte stehen sofort wieder da, Bedienelemente erst bei Verbindung
+    await entry.runtime_data._store.async_save(entry.runtime_data._data_to_save())
+    refill_before = state("event.aquarium_ato_nachfullung").state
+    writer.close()
+    await settle(hass)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert state("sensor.aquarium_ato_wasserstand").state == "ok"  # Stand der letzten Meldung
+    assert state("sensor.aquarium_ato_kalibrierdatum").state == "2026-12-04"
+    assert state("sensor.aquarium_ato_letzte_nachfullmenge").state == "10.0"
+    assert state("binary_sensor.aquarium_ato_verbindung").state == "off"
+    assert state("switch.aquarium_ato_led_hintergrundbeleuchtung").state == "unavailable"
+    assert state("event.aquarium_ato_nachfullung").state == refill_before  # kein Ereignis durch gemerkte Werte
+
+
+async def read_get(reader):
+    """Liest Frames, bis die Cloud-Seite `dpGet/all` schickt; gibt die Sitzungskennung zurück."""
+    while True:
+        first, second = await reader.readexactly(2)
+        payload = await reader.readexactly(second & 0x7F)
+        _, topic, sub, join, _ = payload.split(b"\x00", 4)
+        if (topic, sub) == (b"dpGet", b"all"):
+            return join.decode()

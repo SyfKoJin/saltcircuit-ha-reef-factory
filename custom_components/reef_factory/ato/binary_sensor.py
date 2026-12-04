@@ -33,11 +33,19 @@ CALIBRATION_DUE = BinarySensorEntityDescription(
 )
 
 
+HIGH_WATER = BinarySensorEntityDescription(
+    key="high_water",
+    name="Wasserstand hoch",
+    device_class=BinarySensorDeviceClass.PROBLEM,
+)
+
+
 def async_setup_entities(coordinator, async_add_entities):
     async_add_entities([
         AtoConnection(coordinator, CONNECTION),
         AtoContainerLow(coordinator, CONTAINER_LOW),
         AtoCalibrationDue(coordinator, CALIBRATION_DUE),
+        AtoHighWater(coordinator, HIGH_WATER),
     ])
 
 
@@ -82,3 +90,15 @@ class AtoCalibrationDue(AtoConnection):
     def is_on(self) -> bool:
         data = self.coordinator.data
         return data.get("calib_date") is None or data["days_to_calib"] <= 0
+
+
+class AtoHighWater(AtoConnection):
+    """Die App meldet "Hoher Wasserstand entdeckt. Beide Level-Sensoren sind unter dem Wasserstand"."""
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.data.get("water_level") is not None
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.data["water_level"] > 0

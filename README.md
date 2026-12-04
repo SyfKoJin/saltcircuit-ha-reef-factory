@@ -27,7 +27,7 @@ Die ATO verbindet sich mit `api.reeffactory.com:444` (TLS ohne strenge Zertifika
 3. Integration hinzufügen und „Dosing Pump ATO“ wählen. Home Assistant wartet bis zu zwei Minuten, bis sich eine ATO meldet (nach dem Einschalten oder kurzem Stromtrennen), und zeigt ihre Seriennummer (beginnt mit `RFDA`) zur Bestätigung an. Meldet sich keine, kannst du erneut warten oder (nur dann) die Seriennummer selbst eintragen.
 4. Der Vermittler leitet alle Daten unverändert an die echte Cloud weiter (eigene Befehle werden nur zwischen zwei Cloud-Nachrichten eingefügt) (Adresse über öffentliches DNS 1.1.1.1), die App funktioniert weiter.
 
-**Steuern (ab 0.9.0):** Befehle schickt Home Assistant so an die ATO, wie es die Cloud für die App tut. Das geht nur, solange die ATO verbunden ist und die Cloud ihre Sitzungskennung geschickt hat (nach einem Neustart bis zu 2 Minuten). Danach wird der Status neu abgefragt.
+**Steuern (ab 0.9.0):** Befehle schickt Home Assistant so an die ATO, wie es die Cloud für die App tut. Das geht nur, solange die ATO verbunden ist und die Cloud ihre Sitzungskennung geschickt hat (nach einem Neustart, sobald die App oder die Cloud die ATO das nächste Mal abfragt; die letzten Werte stehen bis dahin schon wieder da). Danach wird der Status neu abgefragt.
 - Schalter „LED-Hintergrundbeleuchtung“.
 - Auswahl „Betriebsart“: Automatik oder Bis oberer Sensor. „Aus“ zeigt nur die App, es wird nicht geschaltet.
 - Auswahl „Wartezeit Automatik“: Sofort, 10, 30 oder 60 Minuten (schaltet wie in der App auf Automatik).
@@ -40,7 +40,7 @@ Die ATO verbindet sich mit `api.reeffactory.com:444` (TLS ohne strenge Zertifika
 
 **Schutz:** Eine Verbindung mit der Seriennummer eines aktiven Geräts von einer anderen Adresse wird abgelehnt (erst wenn die alte Verbindung 60 Sekunden still war, darf das Gerät mit neuer Adresse herein). Eine Verbindung ohne jede Meldung für 2 Minuten wird beendet.
 
-**Ereignis und Warnung:** Das Ereignis „Nachfüllung“ löst bei jeder abgeschlossenen Nachfüllung aus (mit der Menge in mL), aber nicht beim Start. Der Binärsensor „Behälter fast leer“ (unter 10 % laut Zähler) ist standardmäßig deaktiviert, weil der Zähler nur stimmt, wenn er in der Reef-Factory-App gepflegt wird.
+**Ereignis und Warnung:** Das Ereignis „Nachfüllung“ löst bei jeder abgeschlossenen Nachfüllung aus (mit der Menge in mL), aber nicht beim Start. Das Ereignis „Meldung“ löst aus, wenn die ATO etwas schickt, das die Integration noch nicht kennt (z. B. „Maximale Nachfüllzeit überschritten“); die Rohmeldung steht in den Attributen `topic`, `subtopic` und `data`. Der Binärsensor „Wasserstand hoch“ ist an, wenn beide Level-Sensoren unter Wasser sind. Der Binärsensor „Behälter fast leer“ (unter 10 % laut Zähler) ist standardmäßig deaktiviert, weil der Zähler nur stimmt, wenn er in der Reef-Factory-App gepflegt wird.
 
 Die Ports 442 und 444 (und für den Mini-DNS 53) müssen auf dem Home-Assistant-Host frei sein. Das Zertifikat wird selbst erzeugt und liegt im Konfigurationsordner unter `reef_factory/`.
 
