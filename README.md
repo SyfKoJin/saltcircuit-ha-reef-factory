@@ -34,3 +34,6 @@ Hinweis: Der Wert „Restmenge/Füllstand laut Zähler“ ist die Rechnung des G
 `python -m unittest discover -s tests` für das Protokoll, `PYTHONPATH=. pytest` für die Home-Assistant-Tests (`pytest-homeassistant-custom-component`).
 
 Lizenz: MIT. Protokollwissen zur Lampe teils aus dem Projekt reef-factory-local (MIT), siehe `THIRD_PARTY_LICENSE_reef-factory-local`.
+
+## Releases
+Beim Push auf `main` legt eine GitHub Action automatisch das Release `v<Version>` an, wenn es diese Version noch nicht gibt. Die Version steht in `custom_components/reef_factory/manifest.json`, die Beschreibung kommt aus dem passenden Abschnitt in `CHANGELOG.md`. Für eine neue Version also beide Dateien anpassen.
