@@ -69,8 +69,10 @@ def frame_command(serial: str, topic: str, subtopic: str, joinid: str, payload: 
 
 
 # Betriebsarten (settings.mode): 1 = Automatik (mit Wartezeit), 2 = bis zum oberen Sensor füllen.
-# 0 = Aus und 3 sind bekannt, werden aber nicht geschaltet (Bedeutung von off.time und 3 offen).
-MODE_AUTO, MODE_UPPER = 1, 2
+# 0 = Aus (off.time = Minuten bis zum automatischen Wiedereinschalten, 0 = dauerhaft aus),
+# 3 = wieder einschalten (die ATO kehrt zur vorherigen Betriebsart zurück; Mitschnitt der App "Turn on").
+MODE_OFF, MODE_AUTO, MODE_UPPER, MODE_RESUME = 0, 1, 2, 3
+MAX_PAUSE_MINUTES = 1440
 DELAYS = (0, 10, 30, 60)  # Wartezeit der Automatik in Minuten, 0 = sofort
 # Erinnerung an die Kalibrierung (Tage); Auswahl der App: 1 Woche, 2 Wochen, 1 Monat, 3 Monate
 CALIB_REMINDER_DAYS = (7, 14, 30, 90)
@@ -92,6 +94,17 @@ def cmd_mode_auto(delay: int) -> dict:
 
 def cmd_mode_upper() -> dict:
     return {"mode": MODE_UPPER}
+
+
+def cmd_off(minutes: int = 0) -> dict:
+    """Ausschalten wie die App: 0 = dauerhaft, sonst Pause, danach schaltet die ATO sich selbst wieder ein."""
+    if not 0 <= minutes <= MAX_PAUSE_MINUTES:
+        raise ValueError(f"unknown pause {minutes}")
+    return {"mode": MODE_OFF, "off": {"time": minutes}}
+
+
+def cmd_resume() -> dict:
+    return {"mode": MODE_RESUME}
 
 
 def cmd_calib_reminder(days: int) -> dict:
@@ -170,6 +183,10 @@ def decode_report(blob: bytes) -> dict | None:
     if isinstance(settings, dict):
         if isinstance(settings.get("mode"), int):
             out["mode"] = settings["mode"]
+            out["off_minutes"] = None
+        off = settings.get("off")
+        if settings.get("mode") == MODE_OFF and isinstance(off, dict) and isinstance(off.get("time"), int):
+            out["off_minutes"] = off["time"]
         auto = settings.get("auto")
         if isinstance(auto, dict) and isinstance(auto.get("delay"), int):
             out["delay"] = auto["delay"]

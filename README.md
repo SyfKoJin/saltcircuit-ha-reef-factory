@@ -5,7 +5,7 @@ Zeigt Geräte von Reef Factory in Home Assistant an. Die Lampe wird nur gelesen,
 | Gerät | Anbindung | Werte |
 |---|---|---|
 | Reef Flare (Lampe) | lokal per IP-Adresse | Gehäusetemperatur, Modus, Programm, Intensität, 7 Kanäle (berechnet) |
-| Dosing Pump ATO | Vermittler in Home Assistant | Werte: heute nachgefüllt (mL), Restmenge/Füllstand laut Zähler, letzte Nachfüllung, Wasserstand (unter/ok/über), Kalibrierung (Datum, Tage, fällig), Verbindung. Steuern: LED, Betriebsart, Wartezeit, manuell dosieren |
+| Dosing Pump ATO | Vermittler in Home Assistant | Werte: heute nachgefüllt (mL), Restmenge/Füllstand laut Zähler, letzte Nachfüllung, Wasserstand (unter/ok/über), Kalibrierung (Datum, Tage, fällig), Verbindung. Steuern: Pumpe ein/aus (dauerhaft oder Pause), LED, Betriebsart, Wartezeit, manuell dosieren |
 
 ## Installation (HACS / Marketplace)
 1. Einstellungen → Marketplace (bzw. HACS) → Menü → **Benutzerdefiniertes Repository / Add from link**.
@@ -29,7 +29,7 @@ Die ATO verbindet sich mit `api.reeffactory.com:444` (TLS ohne strenge Zertifika
 
 **Steuern (ab 0.9.0):** Befehle schickt Home Assistant so an die ATO, wie es die Cloud für die App tut. Das geht nur, solange die ATO verbunden ist und die Cloud ihre Sitzungskennung geschickt hat (nach einem Neustart, sobald die App oder die Cloud die ATO das nächste Mal abfragt; die letzten Werte stehen bis dahin schon wieder da). Danach wird der Status neu abgefragt.
 - Schalter „LED-Hintergrundbeleuchtung“.
-- Auswahl „Betriebsart“: Automatik oder Bis oberer Sensor. „Aus“ zeigt nur die App, es wird nicht geschaltet.
+- Auswahl „Betriebsart“: Automatik oder Bis oberer Sensor. Aus und Pause schaltet der Schalter „Pumpe“ und der Knopf „Pause starten“.
 - Auswahl „Wartezeit Automatik“: Sofort, 10, 30 oder 60 Minuten (schaltet wie in der App auf Automatik).
 - Auswahl „Kalibrier-Erinnerung“: 1 Woche, 2 Wochen, 1 Monat oder 3 Monate; Sensor „Kalibrierstatus“ zeigt, ob gerade ein Genauigkeitstest läuft.
 - Eingabe „Dosiermenge manuell“ (0,1 bis 50 mL) und Knopf „Manuell dosieren“.

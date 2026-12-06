@@ -7,7 +7,10 @@ from .control import AtoControl
 
 
 def async_setup_entities(coordinator, async_add_entities):
-    async_add_entities([AtoDoseButton(coordinator, "dose_now", "Manuell dosieren")])
+    async_add_entities([
+        AtoDoseButton(coordinator, "dose_now", "Manuell dosieren"),
+        AtoPauseButton(coordinator, "pause_start", "Pause starten"),
+    ])
 
 
 class AtoDoseButton(AtoControl, ButtonEntity):
@@ -18,3 +21,10 @@ class AtoDoseButton(AtoControl, ButtonEntity):
             raise ServiceValidationError(
                 f"Menge außerhalb von {pr.MIN_MANUAL_ML} bis {pr.MAX_MANUAL_ML} ml") from err
         await self.coordinator.async_command("manual", payload)
+
+
+class AtoPauseButton(AtoControl, ButtonEntity):
+    """Pumpe für die Dauer von "Pausendauer" ausschalten; danach schaltet die ATO sich selbst wieder ein."""
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_command("settings", pr.cmd_off(self.coordinator.pause_min))

@@ -55,6 +55,24 @@ class ProtocolTest(unittest.TestCase):
         values = pr.decode_report(b'{"container":{"value":200000000,"capacity":160000000}}')
         self.assertEqual(values["fill_percent"], 100)
 
+    def test_off_and_resume(self):
+        self.assertEqual(pr.cmd_off(0), {"mode": 0, "off": {"time": 0}})
+        self.assertEqual(pr.cmd_off(10), {"mode": 0, "off": {"time": 10}})
+        self.assertEqual(pr.cmd_resume(), {"mode": 3})
+        with self.assertRaises(ValueError):
+            pr.cmd_off(-1)
+        with self.assertRaises(ValueError):
+            pr.cmd_off(pr.MAX_PAUSE_MINUTES + 1)
+
+    def test_off_report(self):
+        off = json.loads(json.dumps(REPORT))
+        off["settings"] = {"mode": 0, "off": {"time": 2}, "maxRefillTime": 10, "lighting": 0, "motorSpeed": 300}
+        values = pr.decode_report(json.dumps(off).encode() + b"\x00")
+        self.assertEqual((values["mode"], values["off_minutes"]), (0, 2))
+        self.assertNotIn("unknown", values)
+        on = pr.decode_report(json.dumps(REPORT).encode() + b"\x00")
+        self.assertEqual((on["mode"], on["off_minutes"]), (1, None))
+
     def test_dose(self):
         self.assertEqual(pr.decode_dose(b'{"value": 123456}\x00'), 12.35)
         self.assertIsNone(pr.decode_dose(b'{"value": true}'))

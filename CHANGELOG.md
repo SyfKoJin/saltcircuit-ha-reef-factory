@@ -1,5 +1,8 @@
 # Änderungen
 
+## 0.10.0
+- Dosing Pump ATO: Schalter „Pumpe“ schaltet wie „Turn on“ und „Ausschalten“ der App (Einschalten holt die vorherige Betriebsart zurück, Ausschalten gilt dauerhaft). Neu: Eingabe „Pausendauer“ (Minuten) und Knopf „Pause starten“: die Pumpe ist so lange aus und schaltet sich selbst wieder ein. Der Schalter trägt bei Aus die Attribute `aus_seit`, `pause_minuten` und `pause_ende` (die ATO meldet die Restzeit nicht, Home Assistant rechnet sie).
+
 ## 0.9.3
 - Korrektur zu 0.9.2: Die Statusabfrage nach einer Handdosierung kommt wieder 1 Sekunde nach dem Befehl. Die verzögerte Abfrage änderte nichts an der gemeldeten Menge, die ATO zählt sie selbst (sie hängt von der Kalibrierung ab).
 

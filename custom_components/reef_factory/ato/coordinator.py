@@ -28,9 +28,9 @@ SAVE_DELAY = 120  # Sekunden: gesammelt speichern, damit der Speicher nicht stä
 # Werte, die nach einem Neustart sofort wieder angezeigt werden, bis die ATO sich meldet
 KEPT = ("water_level", "today_ml", "remaining_ml", "fill_percent", "mode", "delay", "max_refill", "lighting",
         "container_status", "container_reminder_days", "calib_state", "calib_coeff", "calib_reminder_days",
-        "days_to_calib", "history", "last_dose_ml")
+        "days_to_calib", "history", "last_dose_ml", "off_minutes")
 KEPT_DATES = ("calib_date",)
-KEPT_STAMPS = ("last_report", "last_dose")
+KEPT_STAMPS = ("last_report", "last_dose", "off_since")
 
 
 async def start_dns(hass: HomeAssistant, owner, report: bool = True) -> None:
@@ -64,6 +64,7 @@ class AtoCoordinator(DataUpdateCoordinator[dict]):
         self.dns: DnsHelper | None = None
         self._warned_serial = False
         self.dose_ml = 10.0  # Menge für "Manuell dosieren" (Eingabefeld)
+        self.pause_min = 10  # Dauer für "Pause starten" (Eingabefeld)
         self._timers: list = []
         self._store = Store(hass, STORE_VERSION, f"{DOMAIN}_ato_{serial}")
 
@@ -76,6 +77,17 @@ class AtoCoordinator(DataUpdateCoordinator[dict]):
                 "und die Cloud sich bei ihr angemeldet hat (nach einem Neustart bis zu 2 Minuten)."
             )
         self._timers.append(async_call_later(self.hass, 1.0, self._ask_status))
+
+    def _off_since(self, values: dict, now) -> dict:
+        """Zeitpunkt, seit dem die Pumpe aus ist (die ATO meldet ihn nicht; die Restzeit einer Pause rechnet HA)."""
+        mode = values.get("mode")
+        if mode is None:
+            return {}
+        if mode != pr.MODE_OFF:
+            return {"off_since": None}
+        changed = (self.data.get("mode") != pr.MODE_OFF or self.data.get("off_since") is None
+                   or values.get("off_minutes") != self.data.get("off_minutes"))
+        return {"off_since": now} if changed else {}
 
     async def _ask_status(self, _now) -> None:
         if self.relay is not None:
@@ -104,10 +116,10 @@ class AtoCoordinator(DataUpdateCoordinator[dict]):
         out = {k: self.data[k] for k in KEPT if k in self.data}
         for key in KEPT_DATES:
             if key in self.data:
-                out[key] = self.data[key].isoformat() if self.data[key] else None
+                out[key] = self.data[key].isoformat() if self.data[key] else None if self.data[key] else None
         for key in KEPT_STAMPS:
             if key in self.data:
-                out[key] = self.data[key].isoformat()
+                out[key] = self.data[key].isoformat() if self.data[key] else None
         return out
 
     async def async_start(self) -> None:
@@ -153,6 +165,7 @@ class AtoCoordinator(DataUpdateCoordinator[dict]):
                     values["last_message"] = {"topic": topic, "subtopic": subtopic, "data": values["unknown"]}
                     values["last_message_at"] = now
                     _LOGGER.warning("Unbekannte Felder im Status der ATO: %s", values["unknown"])
+                values.update(self._off_since(values, now))
                 self._publish({**values, "last_report": now})
                 self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
         elif (topic, subtopic) == pr.DOSE:
