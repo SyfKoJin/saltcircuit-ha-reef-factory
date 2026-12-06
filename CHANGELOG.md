@@ -1,5 +1,8 @@
 # Änderungen
 
+## 0.10.1
+- Dosing Pump ATO: Befehle (z. B. Pumpe einschalten) gehen jetzt auch, wenn die Cloud noch keine Sitzungskennung geschickt hat (typisch nach einem Neustart von Home Assistant, solange die App die ATO nicht abgefragt hat). Home Assistant meldet sich dann selbst bei der ATO an (`daConnect/join` mit eigener Kennung) und schickt den Befehl mit dieser Kennung. Vorher kam „keine Verbindung zum Gerät“, obwohl der Sensor „Verbindung“ grün war.
+
 ## 0.10.0
 - Dosing Pump ATO: Schalter „Pumpe“ schaltet wie „Turn on“ und „Ausschalten“ der App (Einschalten holt die vorherige Betriebsart zurück, Ausschalten gilt dauerhaft). Neu: Eingabe „Pausendauer“ (Minuten) und Knopf „Pause starten“: die Pumpe ist so lange aus und schaltet sich selbst wieder ein. Der Schalter trägt bei Aus die Attribute `aus_seit`, `pause_minuten` und `pause_ende` (die ATO meldet die Restzeit nicht, Home Assistant rechnet sie).
 

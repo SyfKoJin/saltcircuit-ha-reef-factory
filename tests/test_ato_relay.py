@@ -148,7 +148,7 @@ class SendTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self._frame(reader))[1], frame_j("dpGet", "all", "J42", b"\x00"))
         writer.close()
 
-    async def test_no_command_without_session_id_or_for_unknown_device(self):
+    async def test_own_session_without_session_id_of_the_cloud_and_no_command_for_unknown_device(self):
         async def script(reader, writer):
             await self._until_closed(reader, writer)  # die Cloud sagt nichts
 
@@ -157,8 +157,14 @@ class SendTest(unittest.IsolatedAsyncioTestCase):
         writer.write(ws(REPORT, True))
         await writer.drain()
         await asyncio.sleep(0.2)
-        self.assertFalse(await self.relay.send(SERIAL, "dpSet", "settings", {"lighting": 1}))
         self.assertFalse(await self.relay.send("RFDA999999999999", "dpSet", "settings", {"lighting": 1}))
+        self.assertTrue(await self.relay.send(SERIAL, "dpSet", "settings", {"lighting": 1}))
+        _, joined = await self._frame(reader)  # erst die eigene Anmeldung, dann der Befehl mit derselben Kennung
+        parts = joined.split(b"\x00")
+        self.assertEqual((parts[1], parts[2]), (b"daConnect", b"join"))
+        join = parts[3].decode()
+        self.assertTrue(join)
+        self.assertEqual((await self._frame(reader))[1], frame_j("dpSet", "settings", join, b'{"lighting":1}\x00'))
         writer.close()
 
     async def test_command_waits_until_the_cloud_frame_is_complete(self):

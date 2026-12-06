@@ -343,11 +343,14 @@ class AtoRelay:
         self.servers.append(await loop.create_server(factory, host, local))
 
     async def send(self, serial: str, topic: str, subtopic: str, payload: dict | None) -> bool:
-        """Schickt einen Befehl an das Gerät, als käme er von der Cloud. False, wenn das nicht möglich ist."""
+        """Schickt einen Befehl an das Gerät, als käme er von der Cloud. False, wenn das nicht möglich ist.
+
+        Hat die Cloud noch keine Sitzungskennung geschickt (sie tut das nur, wenn die App die ATO abfragt, z. B. nach
+        einem Neustart von Home Assistant), meldet sich Home Assistant selbst an (`daConnect/join` mit eigener
+        Kennung, wie im Notbetrieb). Schickt die Cloud später ihre Kennung, gilt wieder deren Kennung."""
         conn = self._live.get(serial)
-        if conn is None or conn.refused or conn.join is None or conn.writer.is_closing():
+        if conn is None or conn.refused or conn.writer.is_closing():
             return False
-        frame = _ws_frame(conn.opcode, pr.frame_command(serial, topic, subtopic, conn.join, payload))
         for _ in range(20):  # höchstens 1 s auf das Ende eines laufenden Cloud-Frames warten
             if conn.at_boundary():
                 break
@@ -357,7 +360,12 @@ class AtoRelay:
             return False
         if self._live.get(serial) is not conn or conn.writer.is_closing():
             return False
-        conn.writer.write(frame)
+        data = b""
+        if conn.join is None:
+            conn.join = str(int(time.time() * 1000))
+            data = _ws_frame(conn.opcode, pr.frame_join(serial, conn.join))
+            _LOGGER.info("Keine Sitzungskennung der Cloud für %s: Home Assistant meldet sich selbst an", conn.peer)
+        conn.writer.write(data + _ws_frame(conn.opcode, pr.frame_command(serial, topic, subtopic, conn.join, payload)))
         await conn.writer.drain()
         _LOGGER.debug("ATO-Befehl an %s: %s/%s %s", serial, topic, subtopic, payload)
         return True
