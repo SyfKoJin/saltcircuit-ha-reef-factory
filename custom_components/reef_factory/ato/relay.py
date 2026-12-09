@@ -36,6 +36,8 @@ LIMIT = 1 << 20
 IDLE_SECONDS = 120  # ohne jede Meldung (Geräte melden sich mindestens alle ~20 s) gilt die Verbindung als tot
 LIVE_SECONDS = 60  # so lange gehört eine Seriennummer der bestehenden Verbindung
 RETRY_CLOUD_SECONDS = 120  # im Notbetrieb: so oft wird geprüft, ob die Cloud wieder da ist
+CLOUD_BUDGET_SECONDS = 4  # so lange darf der Verbindungsaufbau zur Cloud insgesamt dauern (das Gerät wartet nicht lange)
+CLOUD_DOWN_SECONDS = 60  # nach einem Fehlschlag wird die Cloud so lange nicht versucht (Notbetrieb sofort)
 POLL_SECONDS = 30  # im Notbetrieb: so oft wird der Status abgefragt
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -309,6 +311,7 @@ class AtoRelay:
         self.dns, self.upstream_ip = dns, upstream_ip
         self.upstream_ports = upstream_ports or {}
         self._cache: tuple[float, list[str]] = (0.0, [])
+        self._cloud_down_until = 0.0  # monotone Zeit, bis zu der die Cloud als nicht erreichbar gilt
         self._warned_tls = False
         self.writers: set = set()
         self.servers: list = []
@@ -393,15 +396,18 @@ class AtoRelay:
         return known
 
     async def _connect_cloud(self, port: int, tls: bool):
-        last: Exception = OSError("no address")
-        for address in await self._addresses():
-            try:
-                extra = {"ssl": self.upstream_ctx, "server_hostname": CLOUD_HOST} if tls else {}
-                return await asyncio.wait_for(
-                    asyncio.open_connection(address, self.upstream_ports.get(port, port), **extra), 10)
-            except (OSError, asyncio.TimeoutError) as err:
-                last = err
-        raise last
+        """Verbindung zur Cloud; Namensauflösung und alle Adressen zusammen höchstens CLOUD_BUDGET_SECONDS."""
+        async def attempt():
+            last: Exception = OSError("no address")
+            for address in await self._addresses():
+                try:
+                    extra = {"ssl": self.upstream_ctx, "server_hostname": CLOUD_HOST} if tls else {}
+                    return await asyncio.open_connection(address, self.upstream_ports.get(port, port), **extra)
+                except OSError as err:
+                    last = err
+            raise last
+
+        return await asyncio.wait_for(attempt(), CLOUD_BUDGET_SECONDS)
 
     def _state(self, connected: bool) -> None:
         try:
@@ -445,7 +451,15 @@ class AtoRelay:
                         _LOGGER.warning("TLS-Handshake mit %s fehlgeschlagen: %s", peer, str(err)[:120])
                     return
             try:
-                up_reader, up = await self._connect_cloud(port, tls=decode)
+                if decode and time.monotonic() < self._cloud_down_until:
+                    raise ConnectionRefusedError("Cloud kurz zuvor nicht erreichbar")  # gleich Notbetrieb
+                try:
+                    up_reader, up = await self._connect_cloud(port, tls=decode)
+                except (OSError, asyncio.TimeoutError):
+                    if decode:
+                        self._cloud_down_until = time.monotonic() + CLOUD_DOWN_SECONDS
+                    raise
+                self._cloud_down_until = 0.0
             except (OSError, asyncio.TimeoutError) as err:
                 _LOGGER.debug("Cloud nicht erreichbar (Port %s): %s", port, str(err)[:120])
                 if decode:
@@ -603,6 +617,7 @@ class AtoRelay:
             except (OSError, asyncio.TimeoutError):
                 continue
             probe.close()
+            self._cloud_down_until = 0.0
             _LOGGER.info("Reef-Factory-Cloud wieder erreichbar: Gerät verbindet sich neu")
             reset(writer)
             return

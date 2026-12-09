@@ -1,5 +1,8 @@
 # Änderungen
 
+## 0.10.2
+- Dosing Pump ATO bei Internetausfall: Der Notbetrieb greift jetzt schnell genug. Bisher wartete Home Assistant je Cloud-Adresse bis zu 10 s, bevor es das Gerät selbst beantwortete; die ATO gab vorher auf und baute die Verbindung im 25-Sekunden-Takt immer neu auf (Verbindung wechselte ständig zwischen an und aus). Jetzt darf der Verbindungsaufbau zur Cloud (Namensauflösung eingeschlossen) insgesamt 4 s dauern, und nach einem Fehlschlag wird die Cloud 60 s lang nicht versucht.
+
 ## 0.10.1
 - Dosing Pump ATO: Befehle (z. B. Pumpe einschalten) gehen jetzt auch, wenn die Cloud noch keine Sitzungskennung geschickt hat (typisch nach einem Neustart von Home Assistant, solange die App die ATO nicht abgefragt hat). Home Assistant meldet sich dann selbst bei der ATO an (`daConnect/join` mit eigener Kennung) und schickt den Befehl mit dieser Kennung. Vorher kam „keine Verbindung zum Gerät“, obwohl der Sensor „Verbindung“ grün war.
 

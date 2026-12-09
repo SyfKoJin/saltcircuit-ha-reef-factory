@@ -1,5 +1,6 @@
 """Vermittler der ATO-Integration mit simulierter Cloud und simuliertem Gerät (kein Netz nötig)."""
 import asyncio
+import time
 import os
 import socket
 import ssl
@@ -286,6 +287,7 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(b"101 Switching Protocols", head)
             self.assertIn(b"Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", head)  # Beispiel aus RFC 6455
             self.assertIn(b"Sec-WebSocket-Protocol: reeffactory", head)
+            self.assertGreater(self.relay._cloud_down_until, time.monotonic())  # Cloud wird kurz nicht mehr versucht
             writer.write(ws(LOGIN, True))
             await writer.drain()
             topics = []
