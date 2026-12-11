@@ -1,5 +1,8 @@
 # Änderungen
 
+## 0.11.0
+- Dosing Pump ATO: Neuer Schalter „Cloud-Weiterleitung“ (normal an). Aus: Home Assistant gibt nichts an die Reef-Factory-Cloud weiter und beantwortet die ATO nur selbst (Notbetrieb); die App sieht die ATO dann nicht, Home Assistant steuert sie weiter. Beim Umschalten verbindet sich die ATO neu. Die Einstellung bleibt nach einem Neustart erhalten. Zum Testen des Notbetriebs ohne den Internetzugang zu sperren.
+
 ## 0.10.2
 - Dosing Pump ATO bei Internetausfall: Der Notbetrieb greift jetzt schnell genug. Bisher wartete Home Assistant je Cloud-Adresse bis zu 10 s, bevor es das Gerät selbst beantwortete; die ATO gab vorher auf und baute die Verbindung im 25-Sekunden-Takt immer neu auf (Verbindung wechselte ständig zwischen an und aus). Jetzt darf der Verbindungsaufbau zur Cloud (Namensauflösung eingeschlossen) insgesamt 4 s dauern, und nach einem Fehlschlag wird die Cloud 60 s lang nicht versucht.
 

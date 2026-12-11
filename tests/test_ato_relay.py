@@ -312,6 +312,20 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.3)
             self.assertEqual(self.states, [True, False])
 
+    async def test_cloud_forwarding_switched_off_is_served_locally(self):
+        self.relay.upstream_ports = {444: self.cloud_port}  # die Cloud wäre erreichbar
+        self.relay.set_cloud_enabled(False)
+        reader = writer = None
+        reader, writer = await self._device()
+        writer.write(b"GET /hardware32 HTTP/1.1\r\nHost: api.reeffactory.com\r\nUpgrade: websocket\r\n"
+                     b"Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+        self.assertIn(b"101 Switching Protocols", head)  # sofort selbst beantwortet, ohne Cloud
+        self.assertEqual(self.relay._cloud_down_until, 0.0)  # kein Fehlschlag gemerkt, die Cloud wurde nicht versucht
+        writer.close()
+        self.relay.set_cloud_enabled(True)
+        self.assertTrue(self.relay.cloud_enabled)
+
     async def test_silent_connection_is_dropped(self):
         with patch.object(rl, "IDLE_SECONDS", 0.5):
             reader, writer, _ = await self._local_device()  # Notbetrieb: Gerät schweigt nach dem Handshake

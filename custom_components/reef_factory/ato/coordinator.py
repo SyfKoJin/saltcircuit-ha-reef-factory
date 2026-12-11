@@ -65,6 +65,7 @@ class AtoCoordinator(DataUpdateCoordinator[dict]):
         self._warned_serial = False
         self.dose_ml = 10.0  # Menge für "Manuell dosieren" (Eingabefeld)
         self.pause_min = 10  # Dauer für "Pause starten" (Eingabefeld)
+        self.cloud_forward = True  # Schalter "Cloud-Weiterleitung"
         self._timers: list = []
         self._store = Store(hass, STORE_VERSION, f"{DOMAIN}_ato_{serial}")
 
@@ -130,9 +131,16 @@ class AtoCoordinator(DataUpdateCoordinator[dict]):
         server_ctx = await self.hass.async_add_executor_job(server_context, cert, key)
         upstream_ctx = await self.hass.async_add_executor_job(ssl.create_default_context)
         self.relay = AtoRelay(server_ctx, upstream_ctx, self._on_message, self._on_state)
+        self.relay.cloud_enabled = self.cloud_forward
         ports = await self.relay.start()
         _LOGGER.info("Vermittler für die Dosing Pump ATO lauscht auf den Ports %s", ports)
         await start_dns(self.hass, self)
+
+    def set_cloud_forward(self, enabled: bool) -> None:
+        """Weiterleitung an die Cloud ein/aus (der Wert bleibt über den Schalter erhalten)."""
+        self.cloud_forward = enabled
+        if self.relay is not None:
+            self.relay.set_cloud_enabled(enabled)
 
     def stop(self) -> None:
         for cancel in self._timers:

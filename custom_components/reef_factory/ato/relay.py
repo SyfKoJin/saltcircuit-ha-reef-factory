@@ -312,6 +312,7 @@ class AtoRelay:
         self.upstream_ports = upstream_ports or {}
         self._cache: tuple[float, list[str]] = (0.0, [])
         self._cloud_down_until = 0.0  # monotone Zeit, bis zu der die Cloud als nicht erreichbar gilt
+        self.cloud_enabled = True  # False: nichts an die Cloud weitergeben, das Gerät wird immer selbst beantwortet
         self._warned_tls = False
         self.writers: set = set()
         self.servers: list = []
@@ -372,6 +373,17 @@ class AtoRelay:
         await conn.writer.drain()
         _LOGGER.debug("ATO-Befehl an %s: %s/%s %s", serial, topic, subtopic, payload)
         return True
+
+    def set_cloud_enabled(self, enabled: bool) -> None:
+        """Schaltet die Weiterleitung an die Cloud ein oder aus. Die Verbindung des Geräts wird getrennt,
+        damit es sich neu verbindet (dann direkt im Notbetrieb oder wieder über die Cloud)."""
+        if enabled == self.cloud_enabled:
+            return
+        self.cloud_enabled = enabled
+        self._cloud_down_until = 0.0
+        _LOGGER.info("Weiterleitung an die Reef-Factory-Cloud %s", "eingeschaltet" if enabled else "ausgeschaltet")
+        for conn in list(self._live.values()):
+            reset(conn.writer)
 
     def stop(self) -> None:
         for server in self.servers:
@@ -451,6 +463,8 @@ class AtoRelay:
                         _LOGGER.warning("TLS-Handshake mit %s fehlgeschlagen: %s", peer, str(err)[:120])
                     return
             try:
+                if decode and not self.cloud_enabled:
+                    raise ConnectionRefusedError("Cloud-Weiterleitung ausgeschaltet")  # gleich Notbetrieb
                 if decode and time.monotonic() < self._cloud_down_until:
                     raise ConnectionRefusedError("Cloud kurz zuvor nicht erreichbar")  # gleich Notbetrieb
                 try:
@@ -612,6 +626,8 @@ class AtoRelay:
         """Ist die Cloud wieder erreichbar, wird das Gerät getrennt; es verbindet sich dann über die Cloud neu."""
         while True:
             await asyncio.sleep(RETRY_CLOUD_SECONDS)
+            if not self.cloud_enabled:
+                continue
             try:
                 _, probe = await self._connect_cloud(port, tls=True)
             except (OSError, asyncio.TimeoutError):
